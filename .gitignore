@@ -1,0 +1,9 @@
+build/
+hal/pic32mx470/build/
+# The serial bridge's working files
+tools/serial-bridge/in.txt
+tools/serial-bridge/out.log
+tools/serial-bridge/*.gcode
+tools/serial-bridge/job.start
+# Old builds kept locally
+release/archive/
