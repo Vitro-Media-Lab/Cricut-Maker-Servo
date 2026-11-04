@@ -3,7 +3,8 @@
 // are refused before anything is sent, a jog stops at the end, where() reads
 // the encoders, four marks found on a sheet laid out of square give a
 // projective fit that puts every cut where the print is, and the cut runs to
-// the end without an alarm. Run from the repo root:  make bridge-stickers
+// the end without an alarm, as does a check cross cut on a mark. Run from the
+// repo root:  make bridge-stickers
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -84,7 +85,16 @@ let worst = 0;
 for (const loop of cuts) for (const p of loop) { const q = fit.map(p), r = truth(p); worst = Math.max(worst, Math.hypot(q.x - r.x, q.y - r.y)); }
 ok(worst < 0.1, `every cut point within ${worst.toFixed(3)} mm of where the print puts it`);
 
-const gcode = st.stickerJob(cuts, fit, { kissDepth: 2.5, firmware: 'vitro-servo', axisTravel: false, feed: 3000 }, 'kiss');
+// Check: a small cross cut on the top-left mark where it was recorded, then back over it.
+const settings = { kissDepth: 2.5, firmware: 'vitro-servo', axisTravel: false, feed: 3000 };
+await link.tool(1, 0);
+await link.run('Check: top-left mark', st.markCheckJob(found[0], settings, 'kiss'));
+ok(link.status.state === 'idle' && !link.log.some((l) => /alarm/i.test(l.text)), 'a check cross cut on the top-left mark, without an alarm');
+await link.moveTo(found[0].x, found[0].y);
+w = await link.where();
+ok(Math.hypot(w.x - found[0].x, w.y - found[0].y) < 0.05, `back over the mark after the check: ${w.x.toFixed(3)}, ${w.y.toFixed(3)}`);
+
+const gcode = st.stickerJob(cuts, fit, settings, 'kiss');
 await link.tool(1, 0);
 const t0 = Date.now();
 await link.run(`Stickers (${cuts.length})`, gcode);
