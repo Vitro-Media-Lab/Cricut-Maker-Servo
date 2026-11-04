@@ -470,6 +470,30 @@ static void proto_mat_load_and_unload(void)
     CHECK(!mach_mat_loaded());
 }
 
+/* The load button acts as soon as nothing is queued, not only once every motor has settled: a
+   motor still closing its last counts (or hunting at rest) left the button doing nothing. */
+static void proto_mat_button_works_before_settling(void)
+{
+    /* A sticky carriage: it stops short of its last counts and takes a while to close them. */
+    plant_t p = ideal();
+    p.ax[0].c.coulomb = 0.25;
+    sim_setup(&p);
+    CHECK_EQ(sim_cmd("$H", 20000), 0);
+    g_sim.buttons = VC_BTN_LOAD; sim_run_ms(60); g_sim.buttons = 0;
+    CHECK(sim_wait_for("Mat loaded", 10000));
+    CHECK(sim_wait_idle(2000));
+    CHECK_EQ(sim_cmd("G01X40Y30F6000", 1000), 0);
+    /* Run until the move is out of the planner and interpolated, then press at once. */
+    for (int i = 0; i < 20000 && !mach_quiet(); i++) sim_run_ms(1);
+    CHECK(mach_quiet());
+    CHECK(!mach_idle());                                  /* not settled yet: the old button did nothing here */
+    g_sim.buttons = VC_BTN_LOAD; sim_run_ms(30);
+    CHECK(!mach_idle());                                  /* still not settled when the press registers */
+    g_sim.buttons = 0;
+    CHECK(sim_wait_for("Mat unloaded", 20000));
+    CHECK(!mach_mat_loaded());
+}
+
 /* $300=0: nothing is driven, the link still works (dry run for bring-up). */
 static void proto_motors_off_dry_run(void)
 {
@@ -698,6 +722,7 @@ void test_protocol_all(void)
     RUN(proto_pen_down_does_not_dwell);
     RUN(proto_dwell_waits);
     RUN(proto_mat_load_and_unload);
+    RUN(proto_mat_button_works_before_settling);
     RUN(proto_motors_off_dry_run);
     RUN(proto_openloop_polarity);
     RUN(proto_settings_persist);

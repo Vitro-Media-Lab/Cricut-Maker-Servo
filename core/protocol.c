@@ -581,7 +581,9 @@ static void buttons(void)
     s_btn_stable = raw;
     if (raw & VC_BTN_POWER) { if (pressed & VC_BTN_POWER) { s_power_since = now; s_power_fired = false; } }
     if (pressed & VC_BTN_LOAD) {
-        if (mach_idle() && !s_has_pending) mach_mat();
+        /* As soon as nothing is queued or running: not only once every motor has settled, which a
+           motor still closing its last counts (or hunting at rest) could put off, and the press was lost. */
+        if (mach_state() == MS_IDLE && mach_quiet() && !s_has_pending) mach_mat();
     }
     if (pressed & VC_BTN_PAUSE) {
         mstate_t st = mach_state();
