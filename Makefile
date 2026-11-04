@@ -9,7 +9,7 @@ CORE_SRC := $(wildcard core/*.c)
 SIM_SRC  := sim/plant.c sim/simhal.c sim/harness.c
 TEST_SRC := $(wildcard tests/*.c)
 
-.PHONY: all test sim tune check32 checkmips checkhal check bridge clean
+.PHONY: all test sim tune check32 checkmips checkhal check bridge bridge-stickers clean
 
 all: test sim
 
@@ -33,6 +33,9 @@ $(BUILD)/simport: $(CORE_SRC) $(SIM_SRC) sim/simport.c $(wildcard core/*.h sim/*
 APP ?= ..
 bridge: $(BUILD)/simport
 	APP=$(APP) node --no-warnings --experimental-transform-types --import ./tools/app-bridge/register.mjs tools/app-bridge/run.mjs
+
+bridge-stickers: $(BUILD)/simport
+	APP=$(APP) node --no-warnings --experimental-transform-types --import ./tools/app-bridge/register.mjs tools/app-bridge/stickers.mjs
 
 test: $(BUILD)/run_tests
 	./$(BUILD)/run_tests
