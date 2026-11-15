@@ -424,14 +424,27 @@ void hal_delay_us(uint32_t us)
 
 /*
  * The schematic's UNKNOWN_3 (RB14, pin 43), UNKNOWN_8 (RD8, pin 68) and UNKNOWN_5 (RD9,
- * pin 69): read only. RB14 is analog after reset, which reads 0 as a digital input: its
+ * pin 69): inputs after reset, driven only by $PINS=. RB14 is analog after reset, which reads 0 as a digital input: its
  * analog select is cleared for the read (nothing here samples it as analog).
  */
 uint32_t hal_unknown_pins(void)
 {
-    ANSELBCLR = 1u << 14;
-    TRISBSET = 1u << 14;
-    TRISDSET = (1u << 8) | (1u << 9);
+    ANSELBCLR = 1u << 14;              /* direction left alone: driven ones read as driven */
     uint32_t b = PORTB, d = PORTD;
     return ((b >> 14) & 1u) | (((d >> 8) & 1u) << 1) | (((d >> 9) & 1u) << 2);
+}
+
+void hal_unknown_drive(uint32_t low, uint32_t high)
+{
+    /* RB14 */
+    if (low & 1u) { LATBCLR = 1u << 14; TRISBCLR = 1u << 14; }
+    else if (high & 1u) { LATBSET = 1u << 14; TRISBCLR = 1u << 14; }
+    else TRISBSET = 1u << 14;
+    /* RD8, RD9 */
+    for (int i = 0; i < 2; i++) {
+        uint32_t bit = 1u << (8 + i), m = 2u << i;
+        if (low & m) { LATDCLR = bit; TRISDCLR = bit; }
+        else if (high & m) { LATDSET = bit; TRISDCLR = bit; }
+        else TRISDSET = bit;
+    }
 }

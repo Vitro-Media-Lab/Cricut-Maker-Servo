@@ -84,5 +84,8 @@ void hal_delay_us(uint32_t us);
 /* [main] Levels of the head connector's lines no one has identified yet, one bit each
    (hal/pic32mx470: bit 0 RB14, bit 1 RD8, bit 2 RD9), read as inputs, left as they are. */
 uint32_t hal_unknown_pins(void);
+/* [main] Drive them: the lines in `low` pulled low, those in `high` driven high, the rest
+   inputs again (the reset state). */
+void hal_unknown_drive(uint32_t low, uint32_t high);
 
 #endif

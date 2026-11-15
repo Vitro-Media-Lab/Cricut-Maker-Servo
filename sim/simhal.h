@@ -34,6 +34,7 @@ typedef struct {
     uint8_t i2c_byte, i2c_reg;
     bool i2c_rw, i2c_master_ack;
     uint32_t unknown_pins;
+    uint32_t unknown_low, unknown_high;   /* what the firmware drives */
 } simhal_t;
 
 extern simhal_t g_sim;

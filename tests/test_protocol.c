@@ -873,6 +873,64 @@ static void proto_i2c_finds_and_reads_a_device(void)
     sim_mark();
     CHECK_EQ(sim_cmd("$PINS", 500), 0);
     CHECK(strstr(sim_since_mark(), "[PINS:RB14 1, RD8 0, RD9 1]") != NULL);
+    /* Driven for a moment, then let go by itself. */
+    sim_mark();
+    CHECK_EQ(sim_cmd("$PINS=1,2,300", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[PINS:RB14 0, RD8 1, RD9 1]") != NULL);
+    CHECK_EQ(g_sim.unknown_low, 1u);
+    CHECK(sim_wait_for("[PINS:let go]", 1000));
+    CHECK_EQ(g_sim.unknown_low | g_sim.unknown_high, 0u);
+    CHECK_EQ(sim_cmd("$PINS=3,1", 500), 33);
+}
+
+/* $SR: the sensor read against the carriage's position while it moves, sent back whole. */
+static void proto_sensor_recording(void)
+{
+    sim_setup(NULL);
+    g_sim.i2c_addr = 0x44;
+    g_sim.i2c_regs[0x00] = 0x7D;
+    for (int i = 0; i < 6; i++) g_sim.i2c_regs[0x09 + i] = (uint8_t)(0x10 + i);   /* G 1110, R 1312, B 1514 */
+    CHECK_EQ(sim_cmd("$H", 30000), 0);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$SR", 100), 0);
+    CHECK(strstr(sim_since_mark(), "Nothing recorded yet") != NULL);
+    CHECK_EQ(sim_cmd("$SR=600,10", 100), 0);
+    CHECK_EQ(sim_cmd("G01X20.000F3000", 100), 0);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$SR", 3000), 0);
+    const char *o = sim_since_mark();
+    const char *h = strstr(o, "[SR:n=");
+    CHECK(h != NULL);
+    if (!h) return;
+    int n = atoi(h + 6);
+    CHECK(n >= 55 && n <= 62);
+    static uint16_t w[2000];
+    int nw = 0;
+    unsigned sum = 0, want = 0x10000;
+    for (const char *q = strstr(h, "[SRD:"); q; q = strstr(q, "[SRD:")) {
+        q += 5;
+        while (*q != ']' && nw < 2000) { unsigned v; if (sscanf(q, "%4x", &v) != 1) break; w[nw++] = (uint16_t)v; sum = (sum + v) & 0xFFFF; q += 4; }
+    }
+    const char *e = strstr(h, "[SR:end,sum=");
+    CHECK(e != NULL);
+    if (e) sscanf(e + 12, "%4x", &want);
+    CHECK_EQ(nw, n * 8);
+    CHECK_EQ(sum, want);
+    CHECK(strstr(h, ",misses=0]") != NULL);
+    int32_t x_last = -1, x_first = 0;
+    for (int i = 0; i < n; i++) {
+        uint16_t *s = &w[8 * i];
+        CHECK_EQ(s[5], 0x1110);
+        CHECK_EQ(s[6], 0x1312);
+        CHECK_EQ(s[7], 0x1514);
+        int32_t x = (int32_t)((uint32_t)s[1] | ((uint32_t)s[2] << 16));
+        if (i == 0) x_first = x;
+        if (i) CHECK(x >= x_last - 5);                          /* the carriage only goes one way */
+        x_last = x;
+        if (i) CHECK(s[0] >= w[8 * (i - 1)] + 9);
+    }
+    CHECK(x_first < 2000);
+    CHECK(x_last > 15000);                                       /* 20 mm at 50 mm/s, in 600 ms */
 }
 
 /* Switching motors off is never held up: not by a move, not by a motor that hasn't settled. */
@@ -921,5 +979,6 @@ void test_protocol_all(void)
     RUN(proto_trace_records_and_sends);
     RUN(proto_holder_hover_drops_leftover_push);
     RUN(proto_i2c_finds_and_reads_a_device);
+    RUN(proto_sensor_recording);
     sim_free();
 }

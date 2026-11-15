@@ -12,6 +12,7 @@
 #include "hal.h"
 #include "scope.h"
 #include "i2c.h"
+#include "sensrec.h"
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
@@ -499,11 +500,108 @@ static int unknown_pins(void)
     return R_OK;
 }
 
+/*
+ * $PINS=low[,high[,ms]]: pull the unidentified lines in `low` (bit 0 RB14, 1 RD8, 2 RD9) low
+ * and drive those in `high` high, the rest left as inputs; with ms, all are let go again that
+ * many ms later (at most 5000). To find which line switches the carriage's light on.
+ */
+static uint32_t s_pins_until;
+static bool s_pins_timed;
+
+static int unknown_drive(const char *p)
+{
+    int32_t low, high = 0, ms = 0;
+    if (!parse_fixed(&p, 0, &low)) return 2;
+    if (*p == ',') { p++; if (!parse_fixed(&p, 0, &high)) return 2; }
+    if (*p == ',') { p++; if (!parse_fixed(&p, 0, &ms)) return 2; }
+    if (*p) return 2;
+    if (low < 0 || low > 7 || high < 0 || high > 7 || (low & high) || ms < 0 || ms > 5000) return 33;
+    hal_unknown_drive((uint32_t)low, (uint32_t)high);
+    s_pins_timed = ms > 0 && (low | high);
+    s_pins_until = hal_millis() + (uint32_t)ms;
+    return unknown_pins();
+}
+
+static void unknown_timeout(void)
+{
+    if (s_pins_timed && (int32_t)(hal_millis() - s_pins_until) >= 0) {
+        s_pins_timed = false;
+        hal_unknown_drive(0, 0);
+        out_line("[PINS:let go]");
+    }
+}
+
+/* $SR=ms[,every[,addr[,reg]]]: ms, every decimal; addr, reg hex. */
+static int sensor_start(const char *p)
+{
+    int32_t ms, every = 7;
+    uint8_t addr = 0x44, reg = 0x09;
+    if (!parse_fixed(&p, 0, &ms)) return 2;
+    if (*p == ',') { p++; if (!parse_fixed(&p, 0, &every)) return 2; }
+    if (*p == ',') { p++; if (!parse_hex8(&p, &addr)) return 2; }
+    if (*p == ',') { p++; if (!parse_hex8(&p, &reg)) return 2; }
+    if (*p) return 2;
+    if (ms < 1 || ms > 600000 || every < 1 || every > 10000 || addr > 0x7F) return 33;
+    uint32_t n = (uint32_t)ms / (uint32_t)every + 1;
+    if (n > sr_capacity()) {
+        char buf[64], *q = buf;
+        q = app(q, "Recording at most ");
+        q = app_fix(q, (int32_t)(sr_capacity() * (uint32_t)every), 0);
+        app(q, " ms at this rate (1024 samples)");
+        say(buf, 0);
+    }
+    if (!bus_ready()) return R_OK;
+    sr_start((uint32_t)ms, (uint32_t)every, addr, reg);
+    return R_OK;
+}
+
+/* $SR: waits for the recording to finish, then sends it a line at a time, as USB takes it. */
+static int sensor_send(void)
+{
+    static uint32_t pos;
+    static uint16_t sum;
+    if (sr_running()) return R_WAIT;
+    uint32_t words = sr_words();
+    const uint16_t *d = sr_data();
+    char buf[8 + 4 * TRACE_LINE_WORDS], *p;
+    if (s_phase == 0) {
+        if (words == 0) { say("Nothing recorded yet: $SR=ms[,every[,addr[,reg]]] records", 0); return R_OK; }
+        p = app(buf, "[SR:n=");
+        p = app_fix(p, (int32_t)(words / SR_PER), 0);
+        p = app(p, ",every=");
+        p = app_fix(p, (int32_t)sr_every(), 0);
+        p = app(p, ",words=");
+        p = app_fix(p, (int32_t)words, 0);
+        app(p, "]");
+        out_line(buf);
+        pos = 0;
+        sum = 0;
+        s_phase = 1;
+    }
+    while (pos < words && TX_SIZE - 1 - proto_tx_pending() >= sizeof buf + 2) {
+        p = app(buf, "[SRD:");
+        for (int i = 0; i < TRACE_LINE_WORDS && pos < words; i++, pos++) {
+            p = app_hex4(p, d[pos]);
+            sum = (uint16_t)(sum + d[pos]);
+        }
+        app(p, "]");
+        out_line(buf);
+    }
+    if (pos < words) return R_WAIT;
+    p = app(buf, "[SR:end,sum=");
+    p = app_hex4(p, sum);
+    p = app(p, ",misses=");
+    p = app_fix(p, (int32_t)sr_misses(), 0);
+    app(p, "]");
+    out_line(buf);
+    return R_OK;
+}
+
 static int exec_system(const char *l)
 {
     mstate_t st = mach_state();
     if (!strcmp(l, "$")) {
-        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
+        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $PINS=low[,high[,ms]] $SR=ms[,every[,addr[,reg]]] $SR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
         return R_OK;
     }
     if (!strcmp(l, "$$")) { report_settings(); return R_OK; }
@@ -598,6 +696,9 @@ static int exec_system(const char *l)
     if (!strncmp(l, "$I2C=", 5)) return bus_read(l + 5);
     if (!strncmp(l, "$I2CW=", 6)) return bus_write(l + 6);
     if (!strcmp(l, "$PINS")) return unknown_pins();
+    if (!strncmp(l, "$PINS=", 6)) return unknown_drive(l + 6);
+    if (!strncmp(l, "$SR=", 4)) return sensor_start(l + 4);
+    if (!strcmp(l, "$SR")) return sensor_send();
     if (!strncmp(l, "$TR=", 4)) return trace_start(l + 4);
     if (!strcmp(l, "$TR")) return trace_send();
     /* $N=value */
@@ -894,6 +995,7 @@ void proto_init(void)
     s_status_req = false;
     s_resetting = false;
     s_pullups = false;
+    s_pins_timed = false;
     s_saved_version = g_settings_version;
     s_dirty_since = 0;
     s_freezing = false;
@@ -907,6 +1009,8 @@ void proto_host_open(void) { greet(); }
 void proto_poll(void)
 {
     handle_events();
+    sr_poll();
+    unknown_timeout();
     if (s_status_req) { s_status_req = false; status_report(); }
     buttons();
     leds();

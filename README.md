@@ -16,7 +16,7 @@ On the author's machine it draws at up to 200 mm/s, its test marks repeat to
 within about a tenth of a millimetre, and a registration mark redrawn after a
 page of fast travel lands exactly on the first.
 
-> **Status: 0.1.4, early.** It runs on one machine and has been tuned on that
+> **Status: 0.1.5, early.** It runs on one machine and has been tuned on that
 > one machine. It has drawn test pages, speed tests and full plots there.
 > Everything in it is plainly written down, and the bring-up below is designed
 > to catch a wrong guess before it can do harm, but this is still new
@@ -61,7 +61,7 @@ page of fast travel lands exactly on the first.
 
 ## Install
 
-1. Download `release/vitro-servo-0.1.4.uf2` (check it against
+1. Download `release/vitro-servo-0.1.5.uf2` (check it against
    `release/SHA256SUMS.txt` if you like).
 2. With USB connected, **hold Pause and long-press Power**. The power light
    turns red and a drive called **CutcutGo** appears.

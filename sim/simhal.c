@@ -141,4 +141,5 @@ void hal_i2c_lines(bool scl_released, bool sda_released)
 uint8_t hal_i2c_read(void) { return (uint8_t)((scl_level() ? 1 : 0) | (sda_level() ? 2 : 0)); }
 void hal_i2c_pullups(bool on) { g_sim.i2c_pullups = on; }
 void hal_delay_us(uint32_t us) { (void)us; }
-uint32_t hal_unknown_pins(void) { return g_sim.unknown_pins; }
+uint32_t hal_unknown_pins(void) { return (g_sim.unknown_pins & ~g_sim.unknown_low) | g_sim.unknown_high; }
+void hal_unknown_drive(uint32_t low, uint32_t high) { g_sim.unknown_low = low; g_sim.unknown_high = high; }
