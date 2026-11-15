@@ -31,6 +31,23 @@ function Log([string]$s) {
   Write-Host $line
 }
 
+# Lines received in one read, logged with one write: a recording's data ([TRD:...], [SRD:...])
+# comes hundreds of lines at a time, and a console line and a file write for each was slow
+# enough to lose some of them. Data lines go to the file only; the window shows how many.
+$pending = New-Object System.Text.StringBuilder
+$dataLines = 0
+function Queue-Log([string]$s) {
+  $line = (Get-Date).ToString('HH:mm:ss.fff') + ' ' + $s
+  [void]$script:pending.Append($line).Append("`n")
+  if ($s -like '< `[TRD:*' -or $s -like '< `[SRD:*') { $script:dataLines++ } else {
+    if ($script:dataLines) { Write-Host "   ($($script:dataLines) data lines)"; $script:dataLines = 0 }
+    Write-Host $line
+  }
+}
+function Flush-Log {
+  if ($script:pending.Length) { [System.IO.File]::AppendAllText($outFile, $script:pending.ToString(), $utf8); [void]$script:pending.Clear() }
+}
+
 # The Cricut's USB serial port, by the IDs CutcutGo and this firmware use (VID 04D8, PID 000A).
 function Find-Port {
   $dev = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
@@ -76,14 +93,17 @@ while ($true) {
     # Bytes in, as lines.
     if ($port.BytesToRead -gt 0) {
       $rx += $port.ReadExisting()
-      while (($i = $rx.IndexOf("`n")) -ge 0) {
-        $l = $rx.Substring(0, $i).TrimEnd("`r")
-        $rx = $rx.Substring($i + 1)
+      $start = 0
+      while (($i = $rx.IndexOf("`n", $start)) -ge 0) {
+        $l = $rx.Substring($start, $i - $start).TrimEnd("`r")
+        $start = $i + 1
         if ($l -eq '') { continue }
-        Log "< $l"
+        Queue-Log "< $l"
         if ($l -eq 'ok' -or $l -like 'error*') { if ($inflight.Count -gt 0) { $bytes -= $inflight.Dequeue() } }
         elseif ($l -like 'Grbl*') { $inflight.Clear(); $bytes = 0 }
       }
+      $rx = $rx.Substring($start)
+      Flush-Log
     }
     # New commands from the file (only whole lines).
     $len = (Get-Item $inFile).Length
