@@ -908,6 +908,10 @@ static void proto_pin_survey_and_drive(void)
     CHECK_EQ(sim_cmd("$PIN=RX4,-1", 500), 0);
     CHECK_EQ(g_sim.pin_drive[3], -1);
     CHECK_EQ(sim_cmd("$PIN=RG0,0", 500), 3);                 /* an encoder pin: not a spare */
+    CHECK_EQ(sim_cmd("$LIGHT=1", 500), 0);
+    CHECK(g_sim.light);
+    CHECK_EQ(sim_cmd("$LIGHT=0", 500), 0);
+    CHECK(!g_sim.light);
     CHECK_EQ(sim_cmd("$PIN=RX1,2", 500), 33);
 }
 
@@ -959,6 +963,14 @@ static void proto_sensor_recording(void)
     }
     CHECK(x_first < 2000);
     CHECK(x_last > 15000);                                       /* 20 mm at 50 mm/s, in 600 ms */
+    /* USB refusing every third write loses nothing: what was refused goes on the next try. */
+    g_h.tx_refuse = 3;
+    sim_mark();
+    CHECK_EQ(sim_cmd("$SR", 5000), 0);
+    char end[48];
+    snprintf(end, sizeof end, "[SR:end,sum=%04X,misses=0]", want);
+    CHECK(strstr(sim_since_mark(), end) != NULL);
+    g_h.tx_refuse = 0;
 }
 
 /* Switching motors off is never held up: not by a move, not by a motor that hasn't settled. */

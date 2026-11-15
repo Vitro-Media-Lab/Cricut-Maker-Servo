@@ -21,6 +21,7 @@ typedef struct {
     void (*on_tick)(void *ctx);
     void *ctx;
     uint32_t polls_per_tick;     /* main-loop iterations per control tick */
+    uint32_t tx_refuse, tx_writes;  /* refuse every tx_refuse-th USB write (0: never) */
 } sim_t;
 
 extern sim_t g_h;

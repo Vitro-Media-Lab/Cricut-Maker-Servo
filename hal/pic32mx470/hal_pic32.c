@@ -526,3 +526,11 @@ void hal_pin_drive(int i, int level)
     if (level) r[P_LAT + 2] = m; else r[P_LAT + 1] = m;
     r[P_TRIS + 1] = m;                       /* an output */
 }
+
+/* The carriage's light: RF2 pulled low switches it on (found on the author's machine with
+   $PIN, 15 November 2026). Released, the switch's own pull-up turns it off. */
+void hal_light(bool on)
+{
+    LATFCLR = 1u << 2;
+    if (on) TRISFCLR = 1u << 2; else TRISFSET = 1u << 2;
+}

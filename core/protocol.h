@@ -26,6 +26,8 @@ void proto_rx(const uint8_t *data, size_t n);
 void proto_poll(void);
 /* Bytes for the host: copy out up to max, returns how many. */
 size_t proto_tx_take(uint8_t *buf, size_t max);
+size_t proto_tx_peek(uint8_t *buf, size_t max);
+void proto_tx_drop(size_t n);
 size_t proto_tx_pending(void);
 /* The host opened the port (DTR rose): greet it. */
 void proto_host_open(void);

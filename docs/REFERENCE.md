@@ -188,7 +188,7 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 
 | $ commands | |
 |---|---|
-| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.6:]`), offsets |
+| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.7:]`), offsets |
 | `$H` | home (waits for the machine to be still first, answers when settled) |
 | `$X` | unlock an alarm |
 | `$N=value` | set a setting (`$10` at once; the rest wait for a still machine); saved to flash shortly after |
@@ -206,6 +206,7 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 | `$PINS=low[,high[,ms]]` | drive them: the lines in `low` (bit 0 RB14, 1 RD8, 2 RD9) pulled low, those in `high` driven high, the rest inputs; with `ms` (up to 5000) all are let go again after that long (`[PINS:let go]`). To find what switches the carriage's light |
 | `$SURVEY` | every spare pin (a GPIO nothing here uses and the schematic doesn't name: 43 of them, listed in `hal_pic32.c`), read as an input as it floats, with the MCU's pull-down and with its pull-up, then put back as it was: `[PIN:RA7 in, reads 1, pull-down 1, pull-up 1: held high]`. A pin held high has a pull-up or a driver on it |
 | `$PIN=name,level[,ms]` | drive a spare pin low (0) or high (1), or put it back (-1); with `ms` (up to 5000) put back after that long. Driving another puts the last one back. To find the carriage light's switch |
+| `$LIGHT=1`, `$LIGHT=0` | the carriage's light, under its sensor, on or off (RF2 pulled low is on); off at power-up |
 | `$SR=ms[,every[,addr[,reg]]]` | record the carriage's sensor against its position: every `every` ms (default 7) six bytes from register `reg` (hex, default 09) of device `addr` (hex, default 44), with the time and the encoders' X and Y, for `ms` ms (1024 samples at most). Set the sensor up first with `$I2CW` |
 | `$SR` | wait for it, then send it: `[SR:n=…,every=…,words=…]`, `[SRD:hex…]`, `[SR:end,sum=…,misses=…]`, eight words a sample (ms, X µm as two words, Y µm likewise, the three values). `tools/serial-bridge/sensor.py` reads it |
 | `$TR` | wait for the recording to finish, then send it (again, as often as asked): `[TR:mask=…,every=…,hz=…,n=…,words=…,cpm=…]`, `[TRD:hex…]` lines, `[TR:end,sum=…]`. Each sample is a flags word (bit m moving, 4+m in the deadband, 8+m let go, 12-15 machine state), then per motor its error (setpoint minus actual, 1/16 count) and drive (±32767 is ±100 %). `tools/serial-bridge/scope.py` reads it out of `out.log`: time in the deadband, error, drive, and the strongest tones in each (a buzz is a peak there) |
@@ -635,6 +636,15 @@ traced to no pin) must be another pin: `$SURVEY` finds the spare pins held
 high, as that gate's pull-up holds it, and `$PIN=` pulls them low one at a
 time while the sensor is read.
 
+0.1.7: RF2 is the light's switch: pulled low, the sensor went from 1 to over
+20,000 in its least sensitive range (every other spare pin did nothing).
+`$LIGHT` switches it. A first sweep over a printed sheet saw print at about
+half the paper's reading, with edges about 2 mm wide (the sensor's spot):
+solid squares, not thin crosses, are what it can find. And USB output no
+longer loses 64 bytes when the stack refuses a write (they were taken from
+the output before the write was tried): a recording's data lost about one
+line in a hundred that way.
+
 Flashing 0.1.1 over 0.1.0 kept every setting: the bootloader leaves the
 settings pages alone. `$141=0.2` (Y backlash) was set afterwards, at rest
 with the mat out, and taken quietly.
@@ -754,8 +764,9 @@ marked **(differs)**.
   55 % at 125 mm/s with a mat loaded; Y and the holders start moving at 4 to
   8 % (from `$OL`).
 - **The head sensors**: an ISL29125 RGB light sensor at 0x44 on the RA2/RA3
-  bus (ID 0x7D); its light, and the UNKNOWN lines on RB14, RD8, RD9 (the
-  light's switch? a pen or blade presence switch?).
+  bus (ID 0x7D), under a light switched by RF2 (low is on). The UNKNOWN
+  lines on RB14, RD8, RD9 are not the light (a pen or blade presence
+  switch?).
 - **Mat slip** under the rollers: the encoders can't see it. The head's
   sensor might, in a later phase (mat edge detection).
 - **The RN4678's UART** (which UART, which pins, and its configuration).

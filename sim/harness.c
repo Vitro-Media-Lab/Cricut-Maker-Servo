@@ -23,11 +23,18 @@ static void out_append(const uint8_t *b, size_t n)
     g_h.out[g_h.out_len] = 0;
 }
 
+/* As the PIC32's USB does: a packet at a time, peeked, and taken only once a write is accepted.
+   With tx_refuse set, every that-many-th write is refused (the stack busy), as on the machine. */
 static void drain(void)
 {
-    uint8_t buf[256];
+    uint8_t buf[64];
     size_t n;
-    while ((n = vc_tx_take(buf, sizeof buf)) > 0) out_append(buf, n);
+    int packets = 0;
+    while (packets++ < 64 && (n = vc_tx_peek(buf, sizeof buf)) > 0) {
+        if (g_h.tx_refuse && ++g_h.tx_writes % g_h.tx_refuse == 0) break;
+        out_append(buf, n);
+        vc_tx_drop(n);
+    }
 }
 
 void sim_free(void)

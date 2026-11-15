@@ -134,13 +134,17 @@ void APP_Tasks(void)
         }
         /* bytes out: up to a packet at a time */
         if (!s_write_busy) {
-            size_t n = vc_tx_take(s_wr, USB_CHUNK);
+            /* Taken from the output only once the stack has accepted it: refused, it stays and
+               goes on the next pass (taken first, a refusal lost 64 bytes mid-line). */
+            size_t n = vc_tx_peek(s_wr, USB_CHUNK);
             if (n) {
                 s_write_busy = true;
                 s_wh = USB_DEVICE_CDC_TRANSFER_HANDLE_INVALID;
                 if (USB_DEVICE_CDC_Write(USB_DEVICE_CDC_INDEX_0, &s_wh, s_wr, n,
-                                         USB_DEVICE_CDC_TRANSFER_FLAGS_DATA_COMPLETE) != USB_DEVICE_CDC_RESULT_OK)
-                    s_write_busy = false;   /* dropped: the host is not reading */
+                                         USB_DEVICE_CDC_TRANSFER_FLAGS_DATA_COMPLETE) == USB_DEVICE_CDC_RESULT_OK)
+                    vc_tx_drop(n);
+                else
+                    s_write_busy = false;
             }
         }
     } else {

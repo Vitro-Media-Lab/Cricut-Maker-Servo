@@ -41,6 +41,24 @@ uint32_t proto_tx_dropped(void) { return s_tx_drop; }
 
 size_t proto_tx_pending(void) { return (size_t)((s_tx_head + TX_SIZE - s_tx_tail) % TX_SIZE); }
 
+/* Copy up to max bytes without taking them: a USB write can be refused, and then they must
+   still be there for the next try (taking them first lost 64 bytes at a time). */
+size_t proto_tx_peek(uint8_t *buf, size_t max)
+{
+    size_t n = 0;
+    uint16_t t = s_tx_tail;
+    while (n < max && t != s_tx_head) {
+        buf[n++] = s_tx[t];
+        t = (uint16_t)((t + 1) % TX_SIZE);
+    }
+    return n;
+}
+
+void proto_tx_drop(size_t n)
+{
+    while (n-- && s_tx_tail != s_tx_head) s_tx_tail = (uint16_t)((s_tx_tail + 1) % TX_SIZE);
+}
+
 size_t proto_tx_take(uint8_t *buf, size_t max)
 {
     size_t n = 0;
@@ -534,7 +552,10 @@ static void unknown_timeout(void)
 /* $SURVEY: each spare pin (hal_pin_survey), as it reads, and what holds it there. */
 static int pin_survey(void)
 {
-    for (int i = 0; i < hal_pin_count(); i++) {
+    /* one pin a line, as the output has room (all at once overflowed it) */
+    while (s_phase < hal_pin_count()) {
+        if (TX_SIZE - 1 - proto_tx_pending() < 100) return R_WAIT;
+        int i = s_phase++;
         uint8_t v = hal_pin_survey(i);
         char buf[96], *p = buf;
         p = app(p, "[PIN:");
@@ -667,7 +688,7 @@ static int exec_system(const char *l)
 {
     mstate_t st = mach_state();
     if (!strcmp(l, "$")) {
-        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $PINS=low[,high[,ms]] $SURVEY $PIN=name,level[,ms] $SR=ms[,every[,addr[,reg]]] $SR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
+        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $PINS=low[,high[,ms]] $SURVEY $PIN=name,level[,ms] $LIGHT=0|1 $SR=ms[,every[,addr[,reg]]] $SR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
         return R_OK;
     }
     if (!strcmp(l, "$$")) { report_settings(); return R_OK; }
@@ -764,6 +785,11 @@ static int exec_system(const char *l)
     if (!strcmp(l, "$PINS")) return unknown_pins();
     if (!strncmp(l, "$PINS=", 6)) return unknown_drive(l + 6);
     if (!strcmp(l, "$SURVEY")) return pin_survey();
+    if (!strcmp(l, "$LIGHT=1") || !strcmp(l, "$LIGHT=0")) {
+        hal_light(l[7] == '1');
+        out_line(l[7] == '1' ? "[LIGHT:on]" : "[LIGHT:off]");
+        return R_OK;
+    }
     if (!strncmp(l, "$PIN=", 5)) return pin_drive(l + 5);
     if (!strncmp(l, "$SR=", 4)) return sensor_start(l + 4);
     if (!strcmp(l, "$SR")) return sensor_send();

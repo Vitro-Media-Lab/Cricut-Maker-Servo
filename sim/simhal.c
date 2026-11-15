@@ -160,3 +160,5 @@ void hal_pin_drive(int i, int level)
     g_sim.pin_drive[i] = (int8_t)(level < 0 ? -1 : level);
     g_sim.light = g_sim.pin_drive[0] == 0;
 }
+
+void hal_light(bool on) { g_sim.light = on; }

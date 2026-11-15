@@ -95,6 +95,8 @@ void hal_unknown_drive(uint32_t low, uint32_t high);
  * bit 2 with its pull-up; bit 4 set if it was an output, bit 5 if that output was high.
  * hal_pin_drive: 0 low, 1 high, -1 back to how it was before it was first driven.
  */
+/* [main] The carriage's light, under its sensor (RF2 low on the Cricut Maker 1). Off at power-up. */
+void hal_light(bool on);
 int hal_pin_count(void);
 const char *hal_pin_name(int i);
 uint8_t hal_pin_survey(int i);
