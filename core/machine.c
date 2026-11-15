@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "fixed.h"
 #include "hal.h"
+#include "scope.h"
 #include <string.h>
 
 int32_t g_path_cq8[N_MOTORS];
@@ -540,8 +541,10 @@ void mach_tick(void)
     }
 
     bool braked = s_state == MS_ALARM || s_state == MS_FROZEN || s_state == MS_OFF;
+    uint16_t moving = 0;
     for (int m = 0; m < N_MOTORS; m++) {
         int32_t vel = g_path_cq8[m] - prev[m];
+        if (vel) moving |= (uint16_t)(1u << m);
         int32_t off0 = s_off[m];
         s_off[m] = backlash_update(&s_bl[m], vel);
         int32_t sp = g_path_cq8[m] + s_off[m];
@@ -591,6 +594,16 @@ void mach_tick(void)
         s_settled[m] = s_settle_cnt[m] >= s_settle_ticks;
 
         hal_motor_output(m, u * s_dsign[m], true);
+    }
+    if (scope_running()) {
+        int32_t e[N_MOTORS];
+        uint16_t fl = (uint16_t)(moving | ((uint16_t)s_state << 12));
+        for (int m = 0; m < N_MOTORS; m++) {
+            e[m] = s_sv[m].e;
+            if (s_sv[m].in_db) fl |= (uint16_t)(1u << (4 + m));
+            if (s_sv[m].let_go) fl |= (uint16_t)(1u << (8 + m));
+        }
+        scope_tick(e, s_out, fl);
     }
     /* The accessory gear is not servoed yet: driven only by the open-loop test. */
     if (s_state == MS_OPENLOOP && s_ol_motor == 4) hal_motor_output(4, s_ol_duty, true);

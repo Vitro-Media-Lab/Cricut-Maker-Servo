@@ -10,7 +10,8 @@
  * At rest (setpoint not moving) an error within the deadband outputs zero,
  * which brakes the motor, and clears the integrator, so a DC motor with
  * friction does not hunt around its target; it re-engages at twice the
- * deadband. Output is limited to +-Umax, and further to -press in the press
+ * deadband. A holder may keep some of its push there instead ($315): see
+ * servo_update(). Output is limited to +-Umax, and further to -press in the press
  * direction (a holder pushing a pen or blade into the material).
  *
  * Gains are kept in internal Q16 units; servo_gains_from_settings() converts
@@ -33,7 +34,18 @@ typedef struct {
     int8_t press_dir;                /* -1, +1 or 0 when the motor never presses */
     int32_t deadband_q8;
     uint32_t give_up_ticks;          /* at rest outside the deadband this long: let go */
+    uint8_t rest;                    /* a holder inside its deadband ($315): SERVO_REST_* */
+    uint8_t bleed_shift;             /* the held push bleeds by 1/2^shift a tick (about 32 ms) */
+    uint32_t arm_ticks;              /* still this long in the band before the push is watched */
 } servo_gains_t;
+
+/* What a holder does inside its deadband at rest ($315). */
+enum {
+    SERVO_REST_LET_GO = 0,           /* stop pushing, as X and Y do (0.1.1) */
+    SERVO_REST_HOLD = 1,             /* keep the push that got it there (0.1.2) */
+    SERVO_REST_CREEP = 2,            /* keep it, but bleed it while it pushes the holder along (0.1.3) */
+    SERVO_REST_LEAST = 3,            /* bleed it to the least that stops the load moving it */
+};
 
 typedef struct {
     servo_gains_t g;
@@ -46,6 +58,13 @@ typedef struct {
     uint32_t rest_ticks;/* ticks at rest outside the deadband */
     int32_t e_let;      /* error when it let go */
     bool primed;        /* e_prev and v_prev valid */
+    /* A holder at rest in its deadband ($315): */
+    bool armed;         /* come to rest there: its push is being watched */
+    bool bleeding;      /* $315=3: its push still being reduced */
+    uint32_t db_still;  /* until armed: ticks without a count; then ($315=2) bleeding ticks left */
+    int32_t act_db;     /* where it came to rest (Q8) */
+    int64_t i_still;    /* the push it had the last time it was still there */
+    int64_t i_entry;    /* the push it came to rest with */
     int32_t u;          /* last output */
     int32_t e;          /* last error */
 } servo_t;

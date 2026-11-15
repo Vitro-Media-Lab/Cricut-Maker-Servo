@@ -188,7 +188,7 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 
 | $ commands | |
 |---|---|
-| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.2:]`), offsets |
+| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.3:]`), offsets |
 | `$H` | home (waits for the machine to be still first, answers when settled) |
 | `$X` | unlock an alarm |
 | `$N=value` | set a setting (`$10` at once; the rest wait for a still machine); saved to flash shortly after |
@@ -198,6 +198,8 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 | `$E` | encoders: count, invalid transitions, guessed, per channel |
 | `$D` | servos: on, homed, path, actual, error, PWM per motor; then `[LOAD:tick=…%,peak=…%]`, the share of each control tick the loop took last time and at most since the previous `$D` |
 | `$OL=m,duty,ms` | open-loop pulse for bring-up: motor 0-4, duty -30 to 30 %, 1-500 ms; prints how far it moved |
+| `$TR=mask,ms[,every]` | record the control loop from now on: motors in `mask` (1 X, 2 Y, 4 ZA, 8 ZB), for `ms` ms, a sample every `every` ticks (default 1, every tick). Runs alongside whatever is happening, a job included. 32 KB: 16 s of one motor, 3.2 s of three, 1.8 s of all four at 1 kHz; asked for longer, it records what fits and says so |
+| `$TR` | wait for the recording to finish, then send it (again, as often as asked): `[TR:mask=…,every=…,hz=…,n=…,words=…,cpm=…]`, `[TRD:hex…]` lines, `[TR:end,sum=…]`. Each sample is a flags word (bit m moving, 4+m in the deadband, 8+m let go, 12-15 machine state), then per motor its error (setpoint minus actual, 1/16 count) and drive (±32767 is ±100 %). `tools/serial-bridge/scope.py` reads it out of `out.log`: time in the deadband, error, drive, and the strongest tones in each (a buzz is a peak there) |
 
 Status: `<Idle|MPos:x,y,z|Bf:free,rx|FS:feed,0|Pn:...|Ec:...|Fe:...|Pw:...>`
 
@@ -259,6 +261,7 @@ again on the machine**.
 | 312 | 40.000 | press limit: most duty a holder pushes down with, % |
 | 313 | 1 | apply a missed edge as two counts in the direction of travel |
 | 314 | 500 | missed edges per second that raise an alarm (0: never) |
+| 315 | 2 | a holder at rest inside its deadband: 0 stops pushing (as X and Y; 0.1.1), 1 keeps the push it arrived with (0.1.2), 2 keeps it but bleeds it while it pushes the holder along, 3 bleeds it to the least that holds (see 0.1.3 below) |
 | 320 | 1 | lift the pen while held |
 | 321, 322 | 50.000, 50.000 | mat load distance; unload goes to Y minus this, mm |
 | 323 | 1500 | mat load feed, mm/min |
@@ -586,6 +589,23 @@ about ten times a second (reproduced in the simulation with a spring on the
 holder). A holder inside its deadband now keeps the steady push that got it
 there; X and Y still let go entirely.
 
+0.1.3: hovering, a holder could grind for as long as it stood there (the
+author's machine, after 0.1.2; most noticeable with the blade waiting over a
+registration mark). 0.1.2's held push is whatever the integrator had when the
+holder arrived, and coming up from the material that is still a push down,
+into nothing: friction holds it until the gears or the carriage let it
+creep, it leaves its band, is pulled back, arrives with another leftover
+push, and goes round again. In the simulation, holder B hovering after cuts
+held 3 % down and moved 16 µm (6 counts, its whole band); with `$315=2` it
+holds nothing there and moves 1 µm, and a pen pressed into its spring holds
+as steadily as before. The way a holder rests is now a setting, so it can be
+compared on the machine without reflashing: `$315=1` is 0.1.2 exactly, `0`
+is 0.1.1, `3` bleeds every held push to the least that holds (quietest at
+hover in the simulation, but where friction is low a pen on its spring
+chatters, so not the default). Also in 0.1.3: `$TR` records the loop tick by
+tick for tuning on the machine; the load button acts as soon as nothing is
+queued, not only once every motor has settled.
+
 Flashing 0.1.1 over 0.1.0 kept every setting: the bootloader leaves the
 settings pages alone. `$141=0.2` (Y backlash) was set afterwards, at rest
 with the mat out, and taken quietly.
@@ -601,6 +621,11 @@ lines appended to `in.txt` with GRBL's character counting, and logs
 everything to `out.log`. `?`, `!`, `~` and `^X` go at once; `^CLEAR` empties
 the queue; `^RELOAD` restarts the script. Only one program can hold the
 port, so disconnect Vitro Studio first.
+
+`tools/serial-bridge/scope.py` (Python 3 with numpy; matplotlib for
+`--plot`) reads the `$TR` recordings out of `out.log`: `python3 scope.py
+out.log` for the last one, `--all` for every one, `--csv` and `--plot` to
+look closer, `--from` to skip the start.
 
 ## Using it from Vitro Studio
 
@@ -686,7 +711,7 @@ marked **(differs)**.
   Off by default (`$330=3`); check `Pn:H`/`Pn:S` in status before enabling.
 - **Does the UF2 bootloader erase the whole application area** when it writes
   a new image? Settled on the machine: no. Flashing 0.1.1 over 0.1.0 and
-  0.1.2 over 0.1.1 kept every setting.
+  0.1.2 over 0.1.1 kept every setting (0.1.3 adds `$315` at its default).
 - **What does a software reset do** after the shutdown sequence: settled on
   the machine. `$SLP` and a long press of Power lift the tools, reset, and the
   bootloader waits for the power button, as with CutcutGo.

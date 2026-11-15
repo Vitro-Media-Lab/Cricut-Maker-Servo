@@ -654,7 +654,7 @@ static void proto_stuck_at_rest_lets_go(void)
  * through its gears. The pen's spring pushes it back; let go inside its deadband it was lifted
  * out, grabbed again from nothing, and so on. A holder keeps its steady push instead.
  */
-static void proto_pen_on_spring_holds_steady(void)
+static void pen_on_spring_holds_steady(const char *rest)
 {
     plant_t p;
     plant_default(&p);
@@ -664,6 +664,7 @@ static void proto_pen_on_spring_holds_steady(void)
     p.ax[2].c.spring_k = 0.07;                           /* 1.5 mm past it takes about 10 % */
     sim_setup(&p);
     CHECK_EQ(sim_cmd("$232=3", 100), 0);                 /* the deadband on the author's machine */
+    CHECK_EQ(sim_cmd(rest, 100), 0);
     CHECK_EQ(sim_cmd("$H", 30000), 0);
     CHECK_EQ(sim_cmd("T0", 1000), 0);
     CHECK_EQ(sim_cmd("G01Z-8.500F1500", 3000), 0);
@@ -687,6 +688,140 @@ static void proto_pen_on_spring_holds_steady(void)
     CHECK_EQ(zero_ticks, 0);
     CHECK(zmax - zmin < 0.02);
     CHECK(!strstr(g_h.out, "ALARM"));
+}
+
+/* Every way a holder can rest in its band but letting go ($315=0, the 0.1.1 stutter) holds a
+   pen pressed into its spring without a sound. */
+static void proto_pen_on_spring_holds_steady(void)
+{
+    pen_on_spring_holds_steady("$315=1");
+    pen_on_spring_holds_steady("$315=2");
+    pen_on_spring_holds_steady("$315=3");
+}
+
+/* Hovering after a cut, a holder doesn't keep the push left over from pressing into the
+   material, and stays put (0.1.2 held that push and crept with it: the grinding at hover). */
+static double holder_b_hover(const char *rest, double *push)
+{
+    plant_t p;
+    plant_default(&p);
+    sim_setup(&p);
+    CHECK_EQ(sim_cmd(rest, 100), 0);
+    CHECK_EQ(sim_cmd("$233=3", 100), 0);
+    CHECK_EQ(sim_cmd("$312=20", 100), 0);
+    CHECK_EQ(sim_cmd("$H", 30000), 0);
+    CHECK_EQ(sim_cmd("T1", 1000), 0);
+    double zmin = 1e9, zmax = -1e9, umax = 0;
+    for (int c = 0; c < 3; c++) {
+        CHECK_EQ(sim_cmd("G01Z-9.000F1500", 3000), 0);       /* into the material at Z-8.5 */
+        CHECK_EQ(sim_cmd("G01X40.000F1500", 3000), 0);
+        CHECK_EQ(sim_cmd("G01Z-7.000F1500", 3000), 0);       /* hover above it */
+        CHECK_EQ(sim_cmd("G01X10.000F3000", 3000), 0);
+        CHECK(sim_wait_idle(8000));
+        sim_run_ms(300);
+        int32_t u[N_MOTORS];
+        for (int t = 0; t < 1000; t++) {
+            sim_run_ms(1);
+            mach_outputs(u);
+            if (fabs((double)u[3]) > umax) umax = fabs((double)u[3]);
+            double z = sim_load(3);
+            if (z < zmin) zmin = z;
+            if (z > zmax) zmax = z;
+        }
+    }
+    CHECK(!strstr(g_h.out, "ALARM"));
+    *push = umax * 100.0 / DUTY_FULL;
+    return zmax - zmin;
+}
+
+static void proto_holder_hover_drops_leftover_push(void)
+{
+    double push, moved = holder_b_hover("$315=2", &push);
+    CHECK(moved < 0.003);
+    CHECK(push < 0.5);
+    moved = holder_b_hover("$315=3", &push);
+    CHECK(moved < 0.003);
+    CHECK(push < 0.5);
+    /* 0.1.2's way, for the record: it held a push at hover, and moved with it. */
+    moved = holder_b_hover("$315=1", &push);
+    CHECK(moved > 0.01);
+    CHECK(push > 2.0);
+}
+
+/* $TR: a recording of the loop, taken alongside a move, comes back whole and decodes to what
+   the motors did: X moving and following, holder A pressing on the pen's spring throughout. */
+static void proto_trace_records_and_sends(void)
+{
+    plant_t p;
+    plant_default(&p);
+    p.ax[2].c.stop_lo = -1e9;
+    p.ax[2].c.spring_from = -5.0;
+    p.ax[2].c.spring_dir = -1;
+    p.ax[2].c.spring_k = 0.07;
+    sim_setup(&p);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$TR", 100), 0);
+    CHECK(strstr(sim_since_mark(), "Nothing recorded yet"));
+    CHECK_EQ(sim_cmd("$H", 30000), 0);
+    CHECK_EQ(sim_cmd("T0", 1000), 0);
+    CHECK_EQ(sim_cmd("G01Z-8.500F1500", 3000), 0);
+    CHECK(sim_wait_idle(3000));
+    CHECK_EQ(sim_cmd("$TR=5,600", 100), 0);
+    CHECK_EQ(sim_cmd("G01X20.000F3000", 100), 0);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$TR", 3000), 0);
+    const char *o = sim_since_mark();
+    const char *h = strstr(o, "[TR:mask=5,every=1,hz=1000,n=600,words=3000,cpm=94.080/89.280]");
+    CHECK(h != NULL);
+    if (!h) return;
+    static uint16_t w[4000];
+    int nw = 0, lines = 0;
+    unsigned sum = 0, want = 0x10000;
+    for (const char *q = strstr(h, "[TRD:"); q; q = strstr(q, "[TRD:")) {
+        q += 5;
+        lines++;
+        while (*q != ']' && nw < 4000) {
+            unsigned v;
+            if (sscanf(q, "%4x", &v) != 1) break;
+            w[nw++] = (uint16_t)v;
+            sum = (sum + v) & 0xFFFF;
+            q += 4;
+        }
+    }
+    const char *e = strstr(h, "[TR:end,sum=");
+    CHECK(e != NULL);
+    if (e) sscanf(e + 12, "%4x", &want);
+    CHECK_EQ(nw, 3000);
+    CHECK_EQ(lines, 47);                                  /* 64 words a line */
+    CHECK_EQ(sum, want);
+    CHECK(strstr(o, "error") == NULL);
+    /* samples: flags, X e, X u, holder A e, holder A u */
+    int x_moving = 0, za_pushing = 0, za_moving = 0;
+    double x_emax = 0;
+    for (int i = 0; i + 5 <= nw; i += 5) {
+        uint16_t f = w[i];
+        if (f & 1) x_moving++;
+        if (f & 4) za_moving++;
+        CHECK(((f >> 12) & 15) == MS_RUN || ((f >> 12) & 15) == MS_IDLE);
+        double ex = (int16_t)w[i + 1] / 16.0 / 94.080;     /* mm */
+        if (fabs(ex) > x_emax) x_emax = fabs(ex);
+        if ((int16_t)w[i + 4] < 0) za_pushing++;          /* down, into the paper */
+    }
+    CHECK(x_moving > 300);                                /* 20 mm at 50 mm/s: most of 600 ms */
+    CHECK(x_emax > 0.001 && x_emax < 0.5);
+    CHECK_EQ(za_moving, 0);
+    CHECK_EQ(za_pushing, 600);
+    /* Sent again on asking, the same (the output buffer may move: keep a copy of the end). */
+    char end[32];
+    snprintf(end, sizeof end, "[TR:end,sum=%04X]", want);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$TR", 3000), 0);
+    CHECK(strstr(sim_since_mark(), end) != NULL);
+    /* Longer than fits: recorded as long as it fits, said, not refused. */
+    sim_mark();
+    CHECK_EQ(sim_cmd("$TR=15,100000", 100), 0);
+    CHECK(strstr(sim_since_mark(), "[MSG:Recording 1820 ms, all that fits for these motors]"));
+    CHECK_EQ(sim_cmd("$TR=0,100", 100), 33);
 }
 
 /* Switching motors off is never held up: not by a move, not by a motor that hasn't settled. */
@@ -732,5 +867,7 @@ void test_protocol_all(void)
     RUN(proto_stuck_at_rest_lets_go);
     RUN(proto_motors_off_always_taken);
     RUN(proto_pen_on_spring_holds_steady);
+    RUN(proto_trace_records_and_sends);
+    RUN(proto_holder_hover_drops_leftover_push);
     sim_free();
 }

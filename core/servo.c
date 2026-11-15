@@ -41,6 +41,10 @@ void servo_gains_from_settings(servo_gains_t *g, int m, uint32_t rate_hz)
     g->umax = pct_to_duty(SETM(S_UMAX_X, m));
     g->deadband_q8 = SETM(S_DEADBAND_X, m) * 256;
     g->give_up_ticks = rate_hz * SERVO_GIVE_UP_MS / 1000u;
+    g->rest = (uint8_t)g_set[S_HOLDER_REST];
+    g->arm_ticks = rate_hz / 100u;
+    g->bleed_shift = 0;
+    while ((1u << (g->bleed_shift + 1)) <= rate_hz * 32u / 1000u) g->bleed_shift++;
     if (m == M_ZA || m == M_ZB) {
         g->press_dir = -1;                      /* down, into the material */
         g->press_max = pct_to_duty(g_set[S_PRESS_DUTY]);
@@ -58,6 +62,12 @@ void servo_reset(servo_t *s)
     s->rest_ticks = 0;
     s->e_let = 0;
     s->primed = false;
+    s->bleeding = false;
+    s->armed = false;
+    s->db_still = 0;
+    s->act_db = 0;
+    s->i_still = 0;
+    s->i_entry = 0;
     s->u = 0;
     s->e = 0;
 }
@@ -74,6 +84,7 @@ int32_t servo_update(servo_t *s, int32_t sp, int32_t vel, int32_t act, int32_t c
     s->v_prev = vel;
     s->e = e;
 
+    bool was_db = s->in_db;
     if (vel == 0 && g->deadband_q8 > 0) {
         int32_t ae = abs_i32(e);
         if (s->in_db) { if (ae > 2 * g->deadband_q8) s->in_db = false; }
@@ -110,11 +121,55 @@ int32_t servo_update(servo_t *s, int32_t sp, int32_t vel, int32_t act, int32_t c
      * Inside the deadband an axis stops correcting. X and Y let go entirely: friction holds
      * them and nothing pushes back. A holder has a load that does push back (the pen's spring
      * once it meets the paper, the holder's own weight), so it keeps the steady push that got
-     * it there (the integrator, frozen): let go, the spring would lift it out of the band, the
-     * loop would grab it again from nothing, and it would stutter through the gears for as
-     * long as the pen is down (heard on the author's machine, 2 November 2026).
+     * it there (the integrator, frozen): let go ($315=0), the spring would lift it out of the
+     * band, the loop would grab it again from nothing, and it would stutter through the gears
+     * for as long as the pen is down (heard on the author's machine, 2 November 2026).
      */
-    if (s->in_db && g->press_dir != 0) {
+    if (s->in_db && g->press_dir != 0 && g->rest != SERVO_REST_LET_GO) {
+        /*
+         * The push it entered with is whatever the integrator held on arrival, and that is not
+         * always what the holder needs. Coming up from pressing a pen it can still be pushing
+         * down, at hover, with nothing to push against: friction holds it until the gears or
+         * the carriage's vibration let it creep, it leaves the band, is pulled back, and enters
+         * with another leftover push, and it grinds where it hovers (the author's machine,
+         * November 2026, with 0.1.2: $315=1). Once it has come to rest in the band (10 ms
+         * without a count: it can enter still coasting), the push is watched:
+         *   $315=2  pushed along by its own push, a count or more past where it came to rest,
+         *           nothing is pushing back: the push bleeds until it stops.
+         *   $315=3  the push bleeds while it stays put, to nothing at hover; the moment its load
+         *           (the pen's spring) moves it a count back against the push, it holds halfway
+         *           between that push and the one it came to rest with.
+         */
+        if (!was_db) { s->act_db = act; s->db_still = 0; s->armed = false; s->bleeding = false; }
+        if (!s->armed) {
+            if (act != s->act_db) { s->act_db = act; s->db_still = 0; }
+            else if (++s->db_still >= g->arm_ticks) {
+                s->armed = true;
+                s->db_still = 0;
+                s->i_still = s->i_entry = s->iacc;
+                s->bleeding = g->rest == SERVO_REST_LEAST;
+            }
+        } else {
+            int dir = s->iacc > 0 ? 1 : s->iacc < 0 ? -1 : 0;
+            int32_t ahead = (act - s->act_db) * dir;      /* Q8, + = the way it pushes */
+            int64_t d = shr_tz(s->iacc, g->bleed_shift);
+            if (g->rest == SERVO_REST_CREEP) {
+                /* each count it creeps buys another 10 ms of bleeding: it stops when the holder does */
+                if (dir != 0 && ahead >= 256) { s->act_db = act; s->db_still = g->arm_ticks; }
+                if (s->db_still > 0) { s->db_still--; s->iacc = d ? s->iacc - d : 0; }
+            } else if (s->bleeding) {
+                if (dir != 0 && ahead <= -256) {
+                    /* Both pushes held it still: the one it came to rest with, and the last one
+                       before the load won. Halfway between is well inside what holds it. */
+                    s->iacc = shr_tz(s->i_still + s->i_entry, 1);
+                    s->bleeding = false;
+                } else {
+                    if (ahead == 0) s->i_still = s->iacc;
+                    s->iacc = d ? s->iacc - d : 0;
+                    if (s->iacc == 0) s->bleeding = false;
+                }
+            }
+        }
         int32_t hold = (int32_t)clamp_i64(shr_tz(s->iacc, 16), lo, hi);
         s->u = hold;
         return hold;

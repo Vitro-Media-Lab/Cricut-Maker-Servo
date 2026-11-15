@@ -8,7 +8,7 @@
 #define VC_CONFIG_H
 
 #define FW_NAME     "vitro-servo"
-#define FW_VERSION  "0.1.2"
+#define FW_VERSION  "0.1.3"
 
 /* Logical axes, as G-code sees them. Z is whichever holder T0/T1 selected. */
 enum { AX_X = 0, AX_Y = 1, AX_Z = 2, N_AXES = 3 };

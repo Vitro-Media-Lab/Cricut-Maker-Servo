@@ -10,6 +10,7 @@
 #include "encoder.h"
 #include "fixed.h"
 #include "hal.h"
+#include "scope.h"
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
@@ -255,11 +256,103 @@ static void take_sync(void)
 /* Wait for the machine to be still and empty (the GRBL "sync" of T, G4, $H). */
 static bool synced(void) { return mach_idle() && !s_resetting; }
 
+/* ------------------------------------------------------------------ */
+/* Recordings of the control loop (scope.h)                            */
+/* ------------------------------------------------------------------ */
+
+/* $TR=mask,ms[,every]: starts at once, alongside whatever is running. */
+static int trace_start(const char *p)
+{
+    int32_t mask, ms, every = 1;
+    if (!parse_fixed(&p, 0, &mask) || *p++ != ',' || !parse_fixed(&p, 0, &ms)) return 2;
+    if (*p == ',') { p++; if (!parse_fixed(&p, 0, &every)) return 2; }
+    if (*p) return 2;
+    if (mask < 1 || mask > 15 || ms < 1 || every < 1 || every > 1000) return 33;
+    uint32_t n = (uint32_t)(((uint64_t)ms * g_rate_hz / 1000u + (uint32_t)every - 1) / (uint32_t)every);
+    if (n == 0) n = 1;
+    uint32_t cap = scope_capacity((uint8_t)mask);
+    if (n > cap) {
+        /* Not refused: recorded as long as it fits, and said so. */
+        char buf[64], *q = buf;
+        q = app(q, "Recording ");
+        q = app_fix(q, (int32_t)((uint64_t)cap * (uint32_t)every * 1000u / g_rate_hz), 0);
+        app(q, " ms, all that fits for these motors");
+        say(buf, 0);
+        n = cap;
+    }
+    scope_start((uint8_t)mask, n, (uint16_t)every);
+    return R_OK;
+}
+
+static char *app_hex4(char *p, uint16_t v)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    for (int i = 3; i >= 0; i--) *p++ = hx[(v >> (4 * i)) & 15];
+    *p = 0;
+    return p;
+}
+
+#define TRACE_LINE_WORDS 64
+
+/* $TR: waits for the recording to finish, then sends it a line at a time, as USB takes it. */
+static int trace_send(void)
+{
+    static uint32_t pos;
+    static uint16_t sum;
+    if (scope_running()) return R_WAIT;
+    uint32_t words = scope_words();
+    const uint16_t *d = scope_data();
+    if (s_phase == 0) {
+        if (words == 0) { say("Nothing recorded yet: $TR=mask,ms[,every] records", 0); return R_OK; }
+        uint8_t mask = scope_mask();
+        char buf[160], *p = buf;
+        p = app(p, "[TR:mask=");
+        p = app_fix(p, mask, 0);
+        p = app(p, ",every=");
+        p = app_fix(p, scope_every(), 0);
+        p = app(p, ",hz=");
+        p = app_fix(p, (int32_t)g_rate_hz, 0);
+        p = app(p, ",n=");
+        p = app_fix(p, (int32_t)scope_samples(), 0);
+        p = app(p, ",words=");
+        p = app_fix(p, (int32_t)words, 0);
+        p = app(p, ",cpm=");
+        bool first = true;
+        for (int m = 0; m < N_MOTORS; m++) {
+            if (!((mask >> m) & 1)) continue;
+            if (!first) p = app(p, "/");
+            p = app_fix(p, SETM(S_CPM_X, m), 3);
+            first = false;
+        }
+        app(p, "]");
+        out_line(buf);
+        pos = 0;
+        sum = 0;
+        s_phase = 1;
+    }
+    char buf[8 + 4 * TRACE_LINE_WORDS], *p;
+    while (pos < words && TX_SIZE - 1 - proto_tx_pending() >= sizeof buf + 2) {
+        p = app(buf, "[TRD:");
+        for (int i = 0; i < TRACE_LINE_WORDS && pos < words; i++, pos++) {
+            p = app_hex4(p, d[pos]);
+            sum = (uint16_t)(sum + d[pos]);
+        }
+        app(p, "]");
+        out_line(buf);
+    }
+    if (pos < words) return R_WAIT;
+    p = app(buf, "[TR:end,sum=");
+    p = app_hex4(p, sum);
+    app(p, "]");
+    out_line(buf);
+    return R_OK;
+}
+
 static int exec_system(const char *l)
 {
     mstate_t st = mach_state();
     if (!strcmp(l, "$")) {
-        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
+        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
         return R_OK;
     }
     if (!strcmp(l, "$$")) { report_settings(); return R_OK; }
@@ -350,6 +443,8 @@ static int exec_system(const char *l)
         say("Settings restored to defaults", 0);
         return R_OK;
     }
+    if (!strncmp(l, "$TR=", 4)) return trace_start(l + 4);
+    if (!strcmp(l, "$TR")) return trace_send();
     /* $N=value */
     const char *p = l + 1;
     int32_t id;
