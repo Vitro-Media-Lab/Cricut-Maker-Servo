@@ -824,6 +824,57 @@ static void proto_trace_records_and_sends(void)
     CHECK_EQ(sim_cmd("$TR=0,100", 100), 33);
 }
 
+/* The head's two-wire bus: a scan finds the one device there, its registers read and write,
+   and a bus with no pull-ups of its own gets the MCU's, and says so. */
+static void proto_i2c_finds_and_reads_a_device(void)
+{
+    sim_setup(NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:idle SCL 1, SDA 1, MCU pull-ups off]") != NULL);
+    sim_setup(NULL);
+    g_sim.i2c_addr = 0x29;
+    for (int i = 0; i < 256; i++) g_sim.i2c_regs[i] = (uint8_t)(i ^ 0x5A);
+    g_sim.i2c_regs[0x12] = 0x44;
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:found 29]") != NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C=29,12,1", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:29 12: 44]") != NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C=0x29,0x13,3", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:29 13: 49 4E 4F]") != NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2CW=29,80,03,A5", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:29 80 written]") != NULL);
+    CHECK_EQ(g_sim.i2c_regs[0x80], 0x03);
+    CHECK_EQ(g_sim.i2c_regs[0x81], 0xA5);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C=29,,2", 500), 0);                 /* no register: from where it was */
+    CHECK(strstr(sim_since_mark(), "[I2C:29: ") != NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C=30,00,1", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[I2C:30 00 no answer]") != NULL);
+    CHECK_EQ(sim_cmd("$I2C=29,12,0", 500), 33);
+    CHECK_EQ(sim_cmd("$I2C=29,12", 500), 2);
+    /* No pull-ups on the bus: it reads low, the MCU's are switched on, and the scan goes on. */
+    sim_setup(NULL);
+    g_sim.i2c_addr = 0x39;
+    g_sim.i2c_no_pullups = true;
+    sim_mark();
+    CHECK_EQ(sim_cmd("$I2C", 500), 0);
+    const char *o = sim_since_mark();
+    CHECK(strstr(o, "[I2C:idle SCL 0, SDA 0, MCU pull-ups off]") != NULL);
+    CHECK(strstr(o, "The bus had no pull-ups: the MCU's own are on now") != NULL);
+    CHECK(strstr(o, "[I2C:found 39]") != NULL);
+    CHECK(g_sim.i2c_pullups);
+    g_sim.unknown_pins = 5;
+    sim_mark();
+    CHECK_EQ(sim_cmd("$PINS", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[PINS:RB14 1, RD8 0, RD9 1]") != NULL);
+}
+
 /* Switching motors off is never held up: not by a move, not by a motor that hasn't settled. */
 static void proto_motors_off_always_taken(void)
 {
@@ -869,5 +920,6 @@ void test_protocol_all(void)
     RUN(proto_pen_on_spring_holds_steady);
     RUN(proto_trace_records_and_sends);
     RUN(proto_holder_hover_drops_leftover_push);
+    RUN(proto_i2c_finds_and_reads_a_device);
     sim_free();
 }

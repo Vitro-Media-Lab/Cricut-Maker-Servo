@@ -11,6 +11,7 @@
 #include "fixed.h"
 #include "hal.h"
 #include "scope.h"
+#include "i2c.h"
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
@@ -348,11 +349,161 @@ static int trace_send(void)
     return R_OK;
 }
 
+/* ------------------------------------------------------------------ */
+/* The head's two-wire bus (i2c.h), to find the carriage's sensor      */
+/* ------------------------------------------------------------------ */
+
+static bool s_pullups;
+
+static char *app_hex2(char *p, uint8_t v)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    *p++ = hx[v >> 4];
+    *p++ = hx[v & 15];
+    *p = 0;
+    return p;
+}
+
+/* A number in hex (0x optional), up to 0xFF; false if there is none. */
+static bool parse_hex8(const char **pp, uint8_t *out)
+{
+    const char *p = *pp;
+    if (p[0] == '0' && p[1] == 'X') p += 2;
+    uint32_t v = 0;
+    int n = 0;
+    for (;; p++, n++) {
+        char c = *p;
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) break;
+        v = v * 16 + (uint32_t)d;
+        if (v > 0xFF) return false;
+    }
+    if (n == 0) return false;
+    *out = (uint8_t)v;
+    *pp = p;
+    return true;
+}
+
+static char *bus_lines(char *p)
+{
+    uint8_t r = hal_i2c_read();
+    p = app(p, "SCL ");
+    p = app_fix(p, r & 1, 0);
+    p = app(p, ", SDA ");
+    p = app_fix(p, (r >> 1) & 1, 0);
+    return app(p, s_pullups ? ", MCU pull-ups on" : ", MCU pull-ups off");
+}
+
+/* Both lines released and high; if not, try the MCU's own pull-ups and say so. */
+static bool bus_ready(void)
+{
+    if (i2c_idle()) return true;
+    if (!s_pullups) {
+        s_pullups = true;
+        hal_i2c_pullups(true);
+        hal_delay_us(50);
+        if (i2c_idle()) { say("The bus had no pull-ups: the MCU's own are on now", 0); return true; }
+    }
+    char buf[96], *p = buf;
+    p = app(p, "[I2C:bus stuck low: ");
+    app(bus_lines(p), "]");
+    out_line(buf);
+    return false;
+}
+
+/* $I2C: every 7-bit address that answers. */
+static int bus_scan(void)
+{
+    char buf[200], *p = buf;
+    p = app(p, "[I2C:idle ");
+    app(bus_lines(p), "]");
+    out_line(buf);
+    if (!bus_ready()) return R_OK;
+    p = app(buf, "[I2C:found");
+    int n = 0;
+    for (int a = 0x08; a <= 0x77; a++) {
+        if (!i2c_probe((uint8_t)a)) continue;
+        p = app(p, n ? "," : " ");
+        p = app_hex2(p, (uint8_t)a);
+        if (++n >= 30) break;
+    }
+    if (!n) p = app(p, " none");
+    app(p, "]");
+    out_line(buf);
+    return R_OK;
+}
+
+/* $I2C=addr,reg,n (hex): n bytes from register reg; $I2C=addr,,n reads with no register first. */
+static int bus_read(const char *p)
+{
+    uint8_t addr, reg = 0, n;
+    bool has_reg;
+    if (!parse_hex8(&p, &addr) || *p++ != ',') return 2;
+    has_reg = *p != ',';
+    if (has_reg && !parse_hex8(&p, &reg)) return 2;
+    if (*p++ != ',' || !parse_hex8(&p, &n) || *p) return 2;
+    if (addr > 0x7F || n < 1 || n > 32) return 33;
+    if (!bus_ready()) return R_OK;
+    uint8_t b[32];
+    bool ok = has_reg ? i2c_read_reg(addr, reg, b, n) : i2c_read(addr, b, n);
+    char buf[160], *q = buf;
+    q = app(q, "[I2C:");
+    q = app_hex2(q, addr);
+    if (has_reg) { q = app(q, " "); q = app_hex2(q, reg); }
+    if (!ok) { app(q, " no answer]"); out_line(buf); return R_OK; }
+    q = app(q, ":");
+    for (int i = 0; i < n; i++) { q = app(q, " "); q = app_hex2(q, b[i]); }
+    app(q, "]");
+    out_line(buf);
+    return R_OK;
+}
+
+/* $I2CW=addr,reg,b1,b2,... (hex): write bytes from register reg on. */
+static int bus_write(const char *p)
+{
+    uint8_t addr, reg, b[16];
+    int n = 0;
+    if (!parse_hex8(&p, &addr) || *p++ != ',' || !parse_hex8(&p, &reg)) return 2;
+    while (*p == ',') {
+        p++;
+        if (n >= 16 || !parse_hex8(&p, &b[n])) return 2;
+        n++;
+    }
+    if (*p) return 2;
+    if (addr > 0x7F) return 33;
+    if (!bus_ready()) return R_OK;
+    bool ok = i2c_write_reg(addr, reg, b, n);
+    char buf[48], *q = buf;
+    q = app(q, "[I2C:");
+    q = app_hex2(q, addr);
+    q = app(q, " ");
+    q = app_hex2(q, reg);
+    app(q, ok ? " written]" : " no answer]");
+    out_line(buf);
+    return R_OK;
+}
+
+/* $PINS: the head connector's unidentified lines, as they read. */
+static int unknown_pins(void)
+{
+    uint32_t v = hal_unknown_pins();
+    char buf[64], *p = buf;
+    p = app(p, "[PINS:RB14 ");
+    p = app_fix(p, (int32_t)(v & 1), 0);
+    p = app(p, ", RD8 ");
+    p = app_fix(p, (int32_t)((v >> 1) & 1), 0);
+    p = app(p, ", RD9 ");
+    p = app_fix(p, (int32_t)((v >> 2) & 1), 0);
+    app(p, "]");
+    out_line(buf);
+    return R_OK;
+}
+
 static int exec_system(const char *l)
 {
     mstate_t st = mach_state();
     if (!strcmp(l, "$")) {
-        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
+        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
         return R_OK;
     }
     if (!strcmp(l, "$$")) { report_settings(); return R_OK; }
@@ -443,6 +594,10 @@ static int exec_system(const char *l)
         say("Settings restored to defaults", 0);
         return R_OK;
     }
+    if (!strcmp(l, "$I2C")) return bus_scan();
+    if (!strncmp(l, "$I2C=", 5)) return bus_read(l + 5);
+    if (!strncmp(l, "$I2CW=", 6)) return bus_write(l + 6);
+    if (!strcmp(l, "$PINS")) return unknown_pins();
     if (!strncmp(l, "$TR=", 4)) return trace_start(l + 4);
     if (!strcmp(l, "$TR")) return trace_send();
     /* $N=value */
@@ -738,6 +893,7 @@ void proto_init(void)
     s_gc.motion = 1;
     s_status_req = false;
     s_resetting = false;
+    s_pullups = false;
     s_saved_version = g_settings_version;
     s_dirty_since = 0;
     s_freezing = false;

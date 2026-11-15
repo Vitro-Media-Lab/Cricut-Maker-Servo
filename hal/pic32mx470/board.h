@@ -57,8 +57,9 @@
  *   channel 4  RG14/RG15  holder B, per CutcutGo; unlabelled on the schematic
  *
  * Which channel each motor uses is a setting ($260-$263), so a wrong guess
- * is fixed without rebuilding. RG2/RG3 are I2C to the head (likely the mat
- * sensor) and are left alone; CutcutGo put pull-downs on them too.
+ * is fixed without rebuilding. RG2/RG3 are left alone (on this part they share
+ * pins 57 and 56 with USB D+ and D-). The head's two-wire bus is on RA2/RA3
+ * (hal_i2c_lines in hal_pic32.c).
  */
 #define ENC_PINS_MASK   0xF3C3u   /* RG0,1,6,7,8,9,12,13,14,15 */
 #define ENC_SHIFT_0     0

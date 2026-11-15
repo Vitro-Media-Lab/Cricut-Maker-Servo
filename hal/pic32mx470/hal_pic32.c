@@ -384,3 +384,54 @@ void hal_init(void)
     vc_init();                          /* settings from flash, the machine at rest */
     control_timer_init(vc_rate_hz());
 }
+
+/* ------------------------------------------------------------------ */
+/* The head's two-wire bus and its unidentified lines                  */
+/* ------------------------------------------------------------------ */
+
+/*
+ * SCL and SDA on RA2 (pin 58) and RA3 (pin 59), per the reverse-engineered schematic (J500
+ * pins 3 and 2, the ribbon cable to the carriage). Digital only on this part (ANSELA has
+ * neither), and nothing else here uses port A. Open drain by hand: the latch stays 0, and a
+ * line is pulled low by making it an output, released by making it an input.
+ */
+#define I2C_SCL (1u << 2)
+#define I2C_SDA (1u << 3)
+
+void hal_i2c_lines(bool scl_released, bool sda_released)
+{
+    LATACLR = I2C_SCL | I2C_SDA;
+    if (scl_released) TRISASET = I2C_SCL; else TRISACLR = I2C_SCL;
+    if (sda_released) TRISASET = I2C_SDA; else TRISACLR = I2C_SDA;
+}
+
+uint8_t hal_i2c_read(void)
+{
+    uint32_t p = PORTA;
+    return (uint8_t)(((p & I2C_SCL) ? 1u : 0u) | ((p & I2C_SDA) ? 2u : 0u));
+}
+
+void hal_i2c_pullups(bool on)
+{
+    if (on) CNPUASET = I2C_SCL | I2C_SDA; else CNPUACLR = I2C_SCL | I2C_SDA;
+}
+
+void hal_delay_us(uint32_t us)
+{
+    uint32_t c0 = _CP0_GET_COUNT(), n = us * (SYS_FREQ_HZ / 2000000u);
+    while (_CP0_GET_COUNT() - c0 < n) { }
+}
+
+/*
+ * The schematic's UNKNOWN_3 (RB14, pin 43), UNKNOWN_8 (RD8, pin 68) and UNKNOWN_5 (RD9,
+ * pin 69): read only. RB14 is analog after reset, which reads 0 as a digital input: its
+ * analog select is cleared for the read (nothing here samples it as analog).
+ */
+uint32_t hal_unknown_pins(void)
+{
+    ANSELBCLR = 1u << 14;
+    TRISBSET = 1u << 14;
+    TRISDSET = (1u << 8) | (1u << 9);
+    uint32_t b = PORTB, d = PORTD;
+    return ((b >> 14) & 1u) | (((d >> 8) & 1u) << 1) | (((d >> 9) & 1u) << 2);
+}

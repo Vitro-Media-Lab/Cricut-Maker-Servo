@@ -8,6 +8,7 @@ void simhal_reset(void)
 {
     memset(&g_sim, 0, sizeof g_sim);
     memset(g_sim.flash, 0xFF, sizeof g_sim.flash);
+    g_sim.i2c_scl = g_sim.i2c_sda = true;
 }
 
 void hal_motor_output(int motor, int32_t duty, bool enabled)
@@ -53,3 +54,91 @@ void hal_irq_restore(uint32_t state) { g_sim.irq_depth = (int)state; }
 void hal_power_off(void) { g_sim.powered_off = true; }
 
 void hal_tick_load(uint32_t *last_permille, uint32_t *peak_permille) { *last_permille = 0; *peak_permille = 0; }
+
+/* ------------------------------------------------------------------ */
+/* The two-wire bus and a device on it, reacting to the master's edges */
+/* ------------------------------------------------------------------ */
+
+enum { DEV_IDLE, DEV_RX, DEV_TX };
+
+static bool up(void) { return !g_sim.i2c_no_pullups || g_sim.i2c_pullups; }
+static bool scl_level(void) { return g_sim.i2c_scl && up(); }
+static bool sda_level(void) { return g_sim.i2c_sda && !g_sim.i2c_pull && up(); }
+
+static void dev_scl_rise(void)
+{
+    if (g_sim.i2c_state == DEV_RX && g_sim.i2c_bit < 8) {
+        g_sim.i2c_byte = (uint8_t)((g_sim.i2c_byte << 1) | (sda_level() ? 1 : 0));
+        g_sim.i2c_bit++;
+    } else if (g_sim.i2c_state == DEV_TX) {
+        if (g_sim.i2c_bit < 8) g_sim.i2c_bit++;
+        else if (g_sim.i2c_bit == 8) { g_sim.i2c_master_ack = !sda_level(); g_sim.i2c_bit = 9; }
+    }
+}
+
+static void dev_scl_fall(void)
+{
+    if (g_sim.i2c_state == DEV_RX) {
+        if (g_sim.i2c_bit == 8) {
+            /* i2c_first: 1 the address byte, 2 the register, 0 values written from there on */
+            if (g_sim.i2c_first == 1) {
+                if (!g_sim.i2c_addr || (g_sim.i2c_byte >> 1) != g_sim.i2c_addr) { g_sim.i2c_state = DEV_IDLE; return; }
+                g_sim.i2c_rw = g_sim.i2c_byte & 1;
+            } else if (g_sim.i2c_first == 2) {
+                g_sim.i2c_reg = g_sim.i2c_byte;
+            } else {
+                g_sim.i2c_regs[g_sim.i2c_reg++] = g_sim.i2c_byte;
+            }
+            g_sim.i2c_pull = true;               /* acknowledge */
+            g_sim.i2c_bit = 9;
+        } else if (g_sim.i2c_bit == 9) {
+            g_sim.i2c_pull = false;
+            if (g_sim.i2c_first == 1 && g_sim.i2c_rw) {
+                g_sim.i2c_first = 0;
+                g_sim.i2c_state = DEV_TX;
+                g_sim.i2c_byte = g_sim.i2c_regs[g_sim.i2c_reg++];
+                g_sim.i2c_bit = 0;
+                g_sim.i2c_pull = !(g_sim.i2c_byte & 0x80);
+            } else {
+                g_sim.i2c_first = g_sim.i2c_first == 1 ? 2 : 0;
+                g_sim.i2c_bit = 0;
+                g_sim.i2c_byte = 0;
+            }
+        }
+    } else if (g_sim.i2c_state == DEV_TX) {
+        if (g_sim.i2c_bit >= 1 && g_sim.i2c_bit < 8) g_sim.i2c_pull = !((g_sim.i2c_byte >> (7 - g_sim.i2c_bit)) & 1);
+        else if (g_sim.i2c_bit == 8) g_sim.i2c_pull = false;
+        else if (g_sim.i2c_bit == 9) {
+            if (g_sim.i2c_master_ack) {
+                g_sim.i2c_byte = g_sim.i2c_regs[g_sim.i2c_reg++];
+                g_sim.i2c_bit = 0;
+                g_sim.i2c_pull = !(g_sim.i2c_byte & 0x80);
+            } else {
+                g_sim.i2c_pull = false;
+                g_sim.i2c_state = DEV_IDLE;
+            }
+        }
+    }
+}
+
+void hal_i2c_lines(bool scl_released, bool sda_released)
+{
+    bool scl0 = scl_level(), sda0 = sda_level();
+    g_sim.i2c_scl = scl_released;
+    bool scl1 = scl_level();
+    if (scl1 && !scl0) dev_scl_rise();
+    if (!scl1 && scl0) dev_scl_fall();
+    sda0 = sda_level();
+    g_sim.i2c_sda = sda_released;
+    bool sda1 = sda_level();
+    if (scl1 && sda0 && !sda1) {                 /* start (or a repeated one) */
+        g_sim.i2c_state = DEV_RX; g_sim.i2c_bit = 0; g_sim.i2c_byte = 0; g_sim.i2c_first = 1; g_sim.i2c_pull = false;
+    } else if (scl1 && !sda0 && sda1) {          /* stop */
+        g_sim.i2c_state = DEV_IDLE; g_sim.i2c_pull = false;
+    }
+}
+
+uint8_t hal_i2c_read(void) { return (uint8_t)((scl_level() ? 1 : 0) | (sda_level() ? 2 : 0)); }
+void hal_i2c_pullups(bool on) { g_sim.i2c_pullups = on; }
+void hal_delay_us(uint32_t us) { (void)us; }
+uint32_t hal_unknown_pins(void) { return g_sim.unknown_pins; }

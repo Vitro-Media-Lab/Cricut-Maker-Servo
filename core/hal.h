@@ -69,4 +69,20 @@ void hal_power_off(void);
  */
 void hal_tick_load(uint32_t *last_permille, uint32_t *peak_permille);
 
+/*
+ * [main] The two-wire (I2C) bus on the ribbon cable to the carriage, where the head's sensor
+ * is, driven open drain by hand (core/i2c.c): each line is either pulled low or released
+ * (and floats high on its pull-up). The core times the bus itself with hal_delay_us.
+ */
+void hal_i2c_lines(bool scl_released, bool sda_released);
+/* bit 0 SCL, bit 1 SDA, as they read now */
+uint8_t hal_i2c_read(void);
+/* The MCU's own weak pull-ups on both lines, in case the bus has none of its own. */
+void hal_i2c_pullups(bool on);
+/* [main] Busy-wait this many microseconds (the control tick still interrupts). */
+void hal_delay_us(uint32_t us);
+/* [main] Levels of the head connector's lines no one has identified yet, one bit each
+   (hal/pic32mx470: bit 0 RB14, bit 1 RD8, bit 2 RD9), read as inputs, left as they are. */
+uint32_t hal_unknown_pins(void);
+
 #endif

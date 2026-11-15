@@ -188,7 +188,7 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 
 | $ commands | |
 |---|---|
-| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.3:]`), offsets |
+| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.4:]`), offsets |
 | `$H` | home (waits for the machine to be still first, answers when settled) |
 | `$X` | unlock an alarm |
 | `$N=value` | set a setting (`$10` at once; the rest wait for a still machine); saved to flash shortly after |
@@ -199,6 +199,10 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 | `$D` | servos: on, homed, path, actual, error, PWM per motor; then `[LOAD:tick=…%,peak=…%]`, the share of each control tick the loop took last time and at most since the previous `$D` |
 | `$OL=m,duty,ms` | open-loop pulse for bring-up: motor 0-4, duty -30 to 30 %, 1-500 ms; prints how far it moved |
 | `$TR=mask,ms[,every]` | record the control loop from now on: motors in `mask` (1 X, 2 Y, 4 ZA, 8 ZB), for `ms` ms, a sample every `every` ticks (default 1, every tick). Runs alongside whatever is happening, a job included. 32 KB: 16 s of one motor, 3.2 s of three, 1.8 s of all four at 1 kHz; asked for longer, it records what fits and says so |
+| `$I2C` | the two-wire bus on the ribbon cable to the carriage (RA2 SCL, RA3 SDA), where the head's sensor is: its lines at rest, then every 7-bit address that answers, `[I2C:found 29,39]`. If the lines sit low it switches on the MCU's own pull-ups and says so |
+| `$I2C=addr,reg,n` | read `n` bytes from register `reg` of the device at `addr`, all in hex (`$I2C=29,12,1` gives `[I2C:29 12: 44]`); `$I2C=addr,,n` reads with no register first |
+| `$I2CW=addr,reg,b1,b2,…` | write bytes (hex) from register `reg` on |
+| `$PINS` | the head connector's unidentified lines (RB14, RD8, RD9), read as inputs |
 | `$TR` | wait for the recording to finish, then send it (again, as often as asked): `[TR:mask=…,every=…,hz=…,n=…,words=…,cpm=…]`, `[TRD:hex…]` lines, `[TR:end,sum=…]`. Each sample is a flags word (bit m moving, 4+m in the deadband, 8+m let go, 12-15 machine state), then per motor its error (setpoint minus actual, 1/16 count) and drive (±32767 is ±100 %). `tools/serial-bridge/scope.py` reads it out of `out.log`: time in the deadband, error, drive, and the strongest tones in each (a buzz is a peak there) |
 
 Status: `<Idle|MPos:x,y,z|Bf:free,rx|FS:feed,0|Pn:...|Ec:...|Fe:...|Pw:...>`
@@ -606,6 +610,11 @@ chatters, so not the default). Also in 0.1.3: `$TR` records the loop tick by
 tick for tuning on the machine; the load button acts as soon as nothing is
 queued, not only once every motor has settled.
 
+0.1.4: the first step to registering prints with the carriage's own sensor,
+as Cricut's Print Then Cut does, instead of by eye: `$I2C` scans the
+two-wire bus it hangs on, `$I2C=`/`$I2CW=` read and write its registers, and
+`$PINS` reads the head connector's unidentified lines. Nothing else changes.
+
 Flashing 0.1.1 over 0.1.0 kept every setting: the bootloader leaves the
 settings pages alone. `$141=0.2` (Y backlash) was set afterwards, at rest
 with the mat out, and taken quietly.
@@ -682,8 +691,11 @@ marked **(differs)**.
   Y 233.12, holder A 89.28, holder B 346.08 counts per mm. CutcutGo's gear
   ratio comments in `config.h` imply about 296 counts per motor turn for X
   and 363 for Y, which can't both be right for one motor type.
-- RG2/RG3 are **I2C (SCL, SDA) to the head connector**, likely the head's
-  sensor (mat edge or colour); CutcutGo puts pull-downs on them.
+- The head connector (J500) carries a **two-wire bus, SCL on RA2 and SDA on
+  RA3** (the schematic's pins 58 and 59), for the carriage's sensor (the one
+  Cricut's Print Then Cut reads its marks with; CutcutGo lists it as a colour
+  sensor to support some day). An earlier note here put it on RG2/RG3, which
+  on this part are USB D+ and D-. `$I2C` (0.1.4) scans it.
 - The power button is on **RF3, the USBID pin** of this part (works, read as
   a port pin).
 - Logo and pause LEDs: CutcutGo's code has logo RB11, pause RB10; the
@@ -721,8 +733,8 @@ marked **(differs)**.
   a guess. On the machine, X needs about 40 % output at 200 mm/s and Y about
   55 % at 125 mm/s with a mat loaded; Y and the holders start moving at 4 to
   8 % (from `$OL`).
-- **The head sensors**: the I2C device on RG2/RG3 and the UNKNOWN lines on
-  RB14, RD8, RD9 (mat detection, a pen or blade presence switch?).
+- **The head sensors**: the device on the RA2/RA3 bus and the UNKNOWN lines on
+  RB14, RD8, RD9 (its light? mat detection, a pen or blade presence switch?).
 - **Mat slip** under the rollers: the encoders can't see it. The head's
   sensor might, in a later phase (mat edge detection).
 - **The RN4678's UART** (which UART, which pins, and its configuration).
