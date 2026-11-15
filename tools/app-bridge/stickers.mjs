@@ -11,7 +11,7 @@ import path from 'node:path';
 
 const APP = process.env.APP ?? fileURLToPath(new URL('../../../', import.meta.url));
 const SIM = path.resolve(process.env.SIM ?? 'build/simport');
-const { CricutLink, X_TRAVEL } = await import(pathToFileURL(path.join(APP, 'src/machine/cricutLink.ts')).href);
+const { CricutLink, X_TRAVEL, clampToReach } = await import(pathToFileURL(path.join(APP, 'src/machine/cricutLink.ts')).href);
 const st = await import(pathToFileURL(path.join(APP, 'src/plot/stickers.ts')).href);
 
 /** A Web Serial port whose far end is the simulated Cricut. */
@@ -56,7 +56,7 @@ ok(e && /past the carriage/.test(e), `a move to X ${X_TRAVEL + 5} is refused`);
 await link.moveTo(3, 20);
 await link.jog(-5, 0);
 let w = await link.where();
-ok(Math.abs(w.x) < 0.05, `a 5 mm jog left from X 3 stops at the end: X ${w.x.toFixed(3)}`);
+ok(link.xMin === -0.5 && Math.abs(w.x - link.xMin) < 0.05, `a 5 mm jog left from X 3 stops at the end, half the pull-off left of X0: X ${w.x.toFixed(3)}`);
 e = await refused(link.jog(-5, 0));
 ok(e && /left end/.test(e), `the next jog left is refused: ${e}`);
 
@@ -93,6 +93,16 @@ ok(link.status.state === 'idle' && !link.log.some((l) => /alarm/i.test(l.text)),
 await link.moveTo(found[0].x, found[0].y);
 w = await link.where();
 ok(Math.hypot(w.x - found[0].x, w.y - found[0].y) < 0.05, `back over the mark after the check: ${w.x.toFixed(3)}, ${w.y.toFixed(3)}`);
+
+// A cut that reaches just left of X0 (the author's sheet: X -0.226) runs, and one that reaches
+// past the end is cut along it, without an alarm.
+await link.tool(1, 0);
+await link.run('Left edge', 'G21\nG90\nT1\nG01X5Y30F3000\nG01X-0.226Y30F3000\nG01X5Y31F3000');
+w = await link.where();
+ok(link.status.state === 'idle' && Math.abs(w.x - 5) < 0.05, 'a job reaching X -0.226 runs');
+const past = clampToReach('G21\nG90\nT1\nG01X5Y30F3000\nG01X-2.5Y30F3000\nG01X5Y31F3000', link.xMin);
+await link.run('Past the left end', past.gcode);
+ok(past.lines === 1 && link.status.state === 'idle' && !link.log.some((l) => /alarm/i.test(l.text)), `one reaching X -2.5 is cut along the end (X ${link.xMin}), no alarm`);
 
 const gcode = st.stickerJob(cuts, fit, settings, 'kiss');
 await link.tool(1, 0);
