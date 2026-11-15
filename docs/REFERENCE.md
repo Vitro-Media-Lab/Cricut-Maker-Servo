@@ -188,7 +188,7 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 
 | $ commands | |
 |---|---|
-| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.5:]`), offsets |
+| `$` `$$` `$G` `$I` `$#` | help, settings, parser state, version (`[VER:1.1h.vitro-servo-0.1.6:]`), offsets |
 | `$H` | home (waits for the machine to be still first, answers when settled) |
 | `$X` | unlock an alarm |
 | `$N=value` | set a setting (`$10` at once; the rest wait for a still machine); saved to flash shortly after |
@@ -204,6 +204,8 @@ line gets `ok` or `error:N`. Realtime bytes are acted on as they arrive.
 | `$I2CW=addr,reg,b1,b2,…` | write bytes (hex) from register `reg` on |
 | `$PINS` | the head connector's unidentified lines (RB14, RD8, RD9), as they read |
 | `$PINS=low[,high[,ms]]` | drive them: the lines in `low` (bit 0 RB14, 1 RD8, 2 RD9) pulled low, those in `high` driven high, the rest inputs; with `ms` (up to 5000) all are let go again after that long (`[PINS:let go]`). To find what switches the carriage's light |
+| `$SURVEY` | every spare pin (a GPIO nothing here uses and the schematic doesn't name: 43 of them, listed in `hal_pic32.c`), read as an input as it floats, with the MCU's pull-down and with its pull-up, then put back as it was: `[PIN:RA7 in, reads 1, pull-down 1, pull-up 1: held high]`. A pin held high has a pull-up or a driver on it |
+| `$PIN=name,level[,ms]` | drive a spare pin low (0) or high (1), or put it back (-1); with `ms` (up to 5000) put back after that long. Driving another puts the last one back. To find the carriage light's switch |
 | `$SR=ms[,every[,addr[,reg]]]` | record the carriage's sensor against its position: every `every` ms (default 7) six bytes from register `reg` (hex, default 09) of device `addr` (hex, default 44), with the time and the encoders' X and Y, for `ms` ms (1024 samples at most). Set the sensor up first with `$I2CW` |
 | `$SR` | wait for it, then send it: `[SR:n=…,every=…,words=…]`, `[SRD:hex…]`, `[SR:end,sum=…,misses=…]`, eight words a sample (ms, X µm as two words, Y µm likewise, the three values). `tools/serial-bridge/sensor.py` reads it |
 | `$TR` | wait for the recording to finish, then send it (again, as often as asked): `[TR:mask=…,every=…,hz=…,n=…,words=…,cpm=…]`, `[TRD:hex…]` lines, `[TR:end,sum=…]`. Each sample is a flags word (bit m moving, 4+m in the deadband, 8+m let go, 12-15 machine state), then per motor its error (setpoint minus actual, 1/16 count) and drive (±32767 is ±100 %). `tools/serial-bridge/scope.py` reads it out of `out.log`: time in the deadband, error, drive, and the strongest tones in each (a buzz is a peak there) |
@@ -625,6 +627,13 @@ The schematic's switched 3.3 V to the head (POWER_STATE_OUT, a P-MOSFET whose
 gate is pulled up) is the likely supply, its gate on one of the unidentified
 lines, all of which read high. `$PINS=` drives them one at a time, and `$SR`
 records the sensor against the carriage's position, for scanning marks.
+
+0.1.6: none of RB14, RD8, RD9, pulled low or driven high, lit the light (the
+sensor stayed at 5, 7, 0; lit by a phone it read 2518, 1946, 1339, so the
+sensor itself works). The light's switch (POWER_TRIGGER on the schematic,
+traced to no pin) must be another pin: `$SURVEY` finds the spare pins held
+high, as that gate's pull-up holds it, and `$PIN=` pulls them low one at a
+time while the sensor is read.
 
 Flashing 0.1.1 over 0.1.0 kept every setting: the bootloader leaves the
 settings pages alone. `$141=0.2` (Y backlash) was set afterwards, at rest

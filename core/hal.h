@@ -88,4 +88,16 @@ uint32_t hal_unknown_pins(void);
    inputs again (the reset state). */
 void hal_unknown_drive(uint32_t low, uint32_t high);
 
+/*
+ * [main] The MCU pins nothing here uses and the schematic doesn't name (hal/pic32mx470), to
+ * find the one that switches the carriage's light. hal_pin_survey reads pin i as an input
+ * three ways and puts it back as it was: bit 0 as it floats, bit 1 with the MCU's pull-down,
+ * bit 2 with its pull-up; bit 4 set if it was an output, bit 5 if that output was high.
+ * hal_pin_drive: 0 low, 1 high, -1 back to how it was before it was first driven.
+ */
+int hal_pin_count(void);
+const char *hal_pin_name(int i);
+uint8_t hal_pin_survey(int i);
+void hal_pin_drive(int i, int level);
+
 #endif

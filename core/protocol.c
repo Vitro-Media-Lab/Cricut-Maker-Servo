@@ -531,6 +531,72 @@ static void unknown_timeout(void)
     }
 }
 
+/* $SURVEY: each spare pin (hal_pin_survey), as it reads, and what holds it there. */
+static int pin_survey(void)
+{
+    for (int i = 0; i < hal_pin_count(); i++) {
+        uint8_t v = hal_pin_survey(i);
+        char buf[96], *p = buf;
+        p = app(p, "[PIN:");
+        p = app(p, hal_pin_name(i));
+        p = app(p, (v & 0x10) ? (v & 0x20 ? " out high" : " out low") : " in");
+        p = app(p, ", reads ");
+        p = app_fix(p, v & 1, 0);
+        p = app(p, ", pull-down ");
+        p = app_fix(p, (v >> 1) & 1, 0);
+        p = app(p, ", pull-up ");
+        p = app_fix(p, (v >> 2) & 1, 0);
+        uint8_t r = v & 7;
+        p = app(p, r == 7 ? ": held high]" : r == 0 ? ": held low]" : r == 4 ? ": floats]" : r == 5 ? ": floats high]" : ": odd]");
+        out_line(buf);
+    }
+    return R_OK;
+}
+
+/* $PIN=name,level[,ms]: drive a spare pin low (0) or high (1), or let it go (-1); with ms, let go
+   again after that long (up to 5000). */
+static int s_pin_timed = -1;
+static uint32_t s_pin_until;
+
+static int pin_drive(const char *p)
+{
+    char name[8];
+    int n = 0;
+    while (*p && *p != ',' && n < 7) name[n++] = *p++;
+    name[n] = 0;
+    int32_t level, ms = 0;
+    if (*p++ != ',' || !parse_fixed(&p, 0, &level)) return 2;
+    if (*p == ',') { p++; if (!parse_fixed(&p, 0, &ms)) return 2; }
+    if (*p) return 2;
+    int i;
+    for (i = 0; i < hal_pin_count(); i++) if (!strcmp(name, hal_pin_name(i))) break;
+    if (i == hal_pin_count()) { say("Not a spare pin: ", name); return 3; }
+    if (level < -1 || level > 1 || ms < 0 || ms > 5000) return 33;
+    if (s_pin_timed >= 0 && s_pin_timed != i) hal_pin_drive(s_pin_timed, -1);
+    hal_pin_drive(i, (int)level);
+    s_pin_timed = level >= 0 && ms > 0 ? i : -1;
+    s_pin_until = hal_millis() + (uint32_t)ms;
+    char buf[48], *q = buf;
+    q = app(q, "[PIN:");
+    q = app(q, name);
+    app(q, level < 0 ? " let go]" : level ? " high]" : " low]");
+    out_line(buf);
+    return R_OK;
+}
+
+static void pin_timeout(void)
+{
+    if (s_pin_timed >= 0 && (int32_t)(hal_millis() - s_pin_until) >= 0) {
+        char buf[48], *q = buf;
+        q = app(q, "[PIN:");
+        q = app(q, hal_pin_name(s_pin_timed));
+        app(q, " let go]");
+        hal_pin_drive(s_pin_timed, -1);
+        s_pin_timed = -1;
+        out_line(buf);
+    }
+}
+
 /* $SR=ms[,every[,addr[,reg]]]: ms, every decimal; addr, reg hex. */
 static int sensor_start(const char *p)
 {
@@ -601,7 +667,7 @@ static int exec_system(const char *l)
 {
     mstate_t st = mach_state();
     if (!strcmp(l, "$")) {
-        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $PINS=low[,high[,ms]] $SR=ms[,every[,addr[,reg]]] $SR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
+        out_line("[HLP:$$ $# $G $I $X $H $MAT $E $D $OL=motor,duty,ms $TR=mask,ms[,every] $TR $I2C $I2C=addr,reg,n $I2CW=addr,reg,bytes $PINS $PINS=low[,high[,ms]] $SURVEY $PIN=name,level[,ms] $SR=ms[,every[,addr[,reg]]] $SR $N=value $RST=$ $SLP ? ! ~ ctrl-x]");
         return R_OK;
     }
     if (!strcmp(l, "$$")) { report_settings(); return R_OK; }
@@ -697,6 +763,8 @@ static int exec_system(const char *l)
     if (!strncmp(l, "$I2CW=", 6)) return bus_write(l + 6);
     if (!strcmp(l, "$PINS")) return unknown_pins();
     if (!strncmp(l, "$PINS=", 6)) return unknown_drive(l + 6);
+    if (!strcmp(l, "$SURVEY")) return pin_survey();
+    if (!strncmp(l, "$PIN=", 5)) return pin_drive(l + 5);
     if (!strncmp(l, "$SR=", 4)) return sensor_start(l + 4);
     if (!strcmp(l, "$SR")) return sensor_send();
     if (!strncmp(l, "$TR=", 4)) return trace_start(l + 4);
@@ -996,6 +1064,7 @@ void proto_init(void)
     s_resetting = false;
     s_pullups = false;
     s_pins_timed = false;
+    s_pin_timed = -1;
     s_saved_version = g_settings_version;
     s_dirty_since = 0;
     s_freezing = false;
@@ -1011,6 +1080,7 @@ void proto_poll(void)
     handle_events();
     sr_poll();
     unknown_timeout();
+    pin_timeout();
     if (s_status_req) { s_status_req = false; status_report(); }
     buttons();
     leds();

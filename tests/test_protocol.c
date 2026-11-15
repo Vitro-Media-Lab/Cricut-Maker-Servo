@@ -883,6 +883,34 @@ static void proto_i2c_finds_and_reads_a_device(void)
     CHECK_EQ(sim_cmd("$PINS=3,1", 500), 33);
 }
 
+/* $SURVEY says how each spare pin reads; $PIN= drives one, and lets it go after a while. */
+static void proto_pin_survey_and_drive(void)
+{
+    sim_setup(NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$SURVEY", 500), 0);
+    const char *o = sim_since_mark();
+    CHECK(strstr(o, "[PIN:RX1 in, reads 1, pull-down 1, pull-up 1: held high]") != NULL);
+    CHECK(strstr(o, "[PIN:RX2 in, reads 0, pull-down 0, pull-up 0: held low]") != NULL);
+    CHECK(strstr(o, "[PIN:RX3 in, reads 0, pull-down 0, pull-up 1: floats]") != NULL);
+    sim_mark();
+    CHECK_EQ(sim_cmd("$PIN=RX1,0,300", 500), 0);
+    CHECK(strstr(sim_since_mark(), "[PIN:RX1 low]") != NULL);
+    CHECK(g_sim.light);
+    CHECK(sim_wait_for("[PIN:RX1 let go]", 1000));
+    CHECK(!g_sim.light);
+    CHECK_EQ(g_sim.pin_drive[0], -1);
+    /* driving another lets the first go */
+    CHECK_EQ(sim_cmd("$PIN=RX1,0,2000", 500), 0);
+    CHECK_EQ(sim_cmd("$PIN=RX4,1", 500), 0);
+    CHECK_EQ(g_sim.pin_drive[0], -1);
+    CHECK_EQ(g_sim.pin_drive[3], 1);
+    CHECK_EQ(sim_cmd("$PIN=RX4,-1", 500), 0);
+    CHECK_EQ(g_sim.pin_drive[3], -1);
+    CHECK_EQ(sim_cmd("$PIN=RG0,0", 500), 3);                 /* an encoder pin: not a spare */
+    CHECK_EQ(sim_cmd("$PIN=RX1,2", 500), 33);
+}
+
 /* $SR: the sensor read against the carriage's position while it moves, sent back whole. */
 static void proto_sensor_recording(void)
 {
@@ -980,5 +1008,6 @@ void test_protocol_all(void)
     RUN(proto_holder_hover_drops_leftover_push);
     RUN(proto_i2c_finds_and_reads_a_device);
     RUN(proto_sensor_recording);
+    RUN(proto_pin_survey_and_drive);
     sim_free();
 }

@@ -448,3 +448,81 @@ void hal_unknown_drive(uint32_t low, uint32_t high)
         else TRISDSET = bit;
     }
 }
+
+/*
+ * Every GPIO of the 100-pin package that this firmware doesn't use and the reverse-engineered
+ * schematic doesn't name (and not the oscillator's, USB's or the head bus's). The switch for
+ * the carriage's light (the schematic's POWER_TRIGGER, the gate of a P-MOSFET pulled up to
+ * 3.3 V) is one of them, or one of RB14, RD8, RD9 (ruled out on the author's machine).
+ */
+typedef struct { char name[5]; uint8_t port, bit; } spare_t;   /* port 0 A .. 6 G */
+static const spare_t s_spare[] = {
+    {"RA0", 0, 0}, {"RA1", 0, 1}, {"RA4", 0, 4}, {"RA5", 0, 5}, {"RA6", 0, 6}, {"RA7", 0, 7},
+    {"RA9", 0, 9}, {"RA10", 0, 10}, {"RA14", 0, 14}, {"RA15", 0, 15},
+    {"RB0", 1, 0}, {"RB1", 1, 1}, {"RB2", 1, 2}, {"RB3", 1, 3}, {"RB4", 1, 4}, {"RB7", 1, 7},
+    {"RB8", 1, 8}, {"RB9", 1, 9}, {"RB15", 1, 15},
+    {"RC1", 2, 1}, {"RC2", 2, 2}, {"RC3", 2, 3}, {"RC4", 2, 4}, {"RC13", 2, 13}, {"RC14", 2, 14},
+    {"RD4", 3, 4}, {"RD6", 3, 6}, {"RD7", 3, 7}, {"RD10", 3, 10}, {"RD12", 3, 12}, {"RD14", 3, 14},
+    {"RD15", 3, 15},
+    {"RE0", 4, 0}, {"RE1", 4, 1}, {"RE2", 4, 2}, {"RE3", 4, 3}, {"RE5", 4, 5}, {"RE6", 4, 6},
+    {"RE7", 4, 7}, {"RE8", 4, 8}, {"RE9", 4, 9},
+    {"RF0", 5, 0}, {"RF2", 5, 2},
+};
+#define N_SPARE ((int)(sizeof s_spare / sizeof s_spare[0]))
+
+/* A port's registers, in words from its ANSEL: CLR +1, SET +2. */
+enum { P_ANSEL = 0, P_TRIS = 4, P_PORT = 8, P_LAT = 12, P_CNPU = 20, P_CNPD = 24 };
+static volatile uint32_t *port_regs(int port) { return (volatile uint32_t *)&ANSELA + port * 0x40; }
+
+int hal_pin_count(void) { return N_SPARE; }
+const char *hal_pin_name(int i) { return i >= 0 && i < N_SPARE ? s_spare[i].name : "?"; }
+
+uint8_t hal_pin_survey(int i)
+{
+    if (i < 0 || i >= N_SPARE) return 0;
+    volatile uint32_t *r = port_regs(s_spare[i].port);
+    uint32_t m = 1u << s_spare[i].bit;
+    uint32_t ansel = r[P_ANSEL] & m, tris = r[P_TRIS] & m, lat = r[P_LAT] & m;
+    uint32_t pu = r[P_CNPU] & m, pd = r[P_CNPD] & m;
+    r[P_ANSEL + 1] = m;
+    r[P_CNPU + 1] = m;
+    r[P_CNPD + 1] = m;
+    r[P_TRIS + 2] = m;                       /* an input */
+    hal_delay_us(50);
+    uint8_t v = (r[P_PORT] & m) ? 1u : 0u;
+    r[P_CNPD + 2] = m; hal_delay_us(100);
+    if (r[P_PORT] & m) v |= 2u;
+    r[P_CNPD + 1] = m;
+    r[P_CNPU + 2] = m; hal_delay_us(100);
+    if (r[P_PORT] & m) v |= 4u;
+    r[P_CNPU + 1] = m;
+    /* as it was */
+    if (pu) r[P_CNPU + 2] = m;
+    if (pd) r[P_CNPD + 2] = m;
+    if (!tris) r[P_TRIS + 1] = m;
+    if (ansel) r[P_ANSEL + 2] = m;
+    if (!tris) v |= 0x10u;
+    if (lat) v |= 0x20u;
+    return v;
+}
+
+static uint8_t s_spare_saved[N_SPARE];      /* bit 0 saved, 1 was an input, 2 latch was high */
+
+void hal_pin_drive(int i, int level)
+{
+    if (i < 0 || i >= N_SPARE) return;
+    volatile uint32_t *r = port_regs(s_spare[i].port);
+    uint32_t m = 1u << s_spare[i].bit;
+    if (level < 0) {
+        if (!(s_spare_saved[i] & 1u)) return;
+        if (s_spare_saved[i] & 4u) r[P_LAT + 2] = m; else r[P_LAT + 1] = m;
+        if (s_spare_saved[i] & 2u) r[P_TRIS + 2] = m; else r[P_TRIS + 1] = m;
+        s_spare_saved[i] = 0;
+        return;
+    }
+    if (!(s_spare_saved[i] & 1u))
+        s_spare_saved[i] = (uint8_t)(1u | ((r[P_TRIS] & m) ? 2u : 0u) | ((r[P_LAT] & m) ? 4u : 0u));
+    r[P_ANSEL + 1] = m;
+    if (level) r[P_LAT + 2] = m; else r[P_LAT + 1] = m;
+    r[P_TRIS + 1] = m;                       /* an output */
+}

@@ -9,6 +9,7 @@ void simhal_reset(void)
     memset(&g_sim, 0, sizeof g_sim);
     memset(g_sim.flash, 0xFF, sizeof g_sim.flash);
     g_sim.i2c_scl = g_sim.i2c_sda = true;
+    for (int i = 0; i < 4; i++) g_sim.pin_drive[i] = -1;
 }
 
 void hal_motor_output(int motor, int32_t duty, bool enabled)
@@ -143,3 +144,19 @@ void hal_i2c_pullups(bool on) { g_sim.i2c_pullups = on; }
 void hal_delay_us(uint32_t us) { (void)us; }
 uint32_t hal_unknown_pins(void) { return (g_sim.unknown_pins & ~g_sim.unknown_low) | g_sim.unknown_high; }
 void hal_unknown_drive(uint32_t low, uint32_t high) { g_sim.unknown_low = low; g_sim.unknown_high = high; }
+
+static const char *s_pin_names[4] = {"RX1", "RX2", "RX3", "RX4"};
+int hal_pin_count(void) { return 4; }
+const char *hal_pin_name(int i) { return i >= 0 && i < 4 ? s_pin_names[i] : "?"; }
+uint8_t hal_pin_survey(int i)
+{
+    /* pulled high (a strong pull-up), pulled low, floating (follows the MCU's pulls), driven high */
+    static const uint8_t r[4] = {0x07, 0x00, 0x04, 0x07};
+    return r[i & 3];
+}
+void hal_pin_drive(int i, int level)
+{
+    if (i < 0 || i > 3) return;
+    g_sim.pin_drive[i] = (int8_t)(level < 0 ? -1 : level);
+    g_sim.light = g_sim.pin_drive[0] == 0;
+}
