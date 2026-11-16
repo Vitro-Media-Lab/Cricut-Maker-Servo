@@ -81,6 +81,7 @@ while ($true) {
       $port.DtrEnable = $true
       $port.RtsEnable = $true
       $port.WriteTimeout = 2000
+      $port.ReadBufferSize = 1048576   # a recording's data arrives faster than the loop takes it: room, so none is lost
       $port.Open()
       $rx = ''; $inflight.Clear(); $bytes = 0
       Note "connected on $name"
