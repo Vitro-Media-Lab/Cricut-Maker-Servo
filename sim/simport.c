@@ -26,9 +26,13 @@
 static double s_px, s_py, s_pz;
 static int s_still_ticks, s_waits, s_wait_ms_total, s_wait_ms_max;
 
+static bool s_sensor = true;
+static void sensor(void);
+
 static void watch(void *ctx)
 {
     (void)ctx;
+    if (s_sensor) sensor();
     double x = g_h.plant.ax[0].xl, y = g_h.plant.ax[1].xl, z = g_h.plant.ax[2].xl;
     bool down = z < g_h.plant.ax[2].c.stop_lo + 0.01;
     bool xy = (x - s_px) * (x - s_px) + (y - s_py) * (y - s_py) > 1e-8;
@@ -42,6 +46,34 @@ static void watch(void *ctx)
         if (s_still_ticks > s_wait_ms_max) s_wait_ms_max = s_still_ticks;
     }
     s_still_ticks = 0;
+}
+
+/*
+ * The carriage's sensor, over a Letter page with the registration test's four 6 mm squares
+ * (centres 6.325 mm in from each edge). The page's top-left corner is at blade X -3.4, Y -3.6
+ * (where it sat on the author's mat), and the sensor sees what the blade would at X - 24.8, Y - 0.6:
+ * readings 1200 on paper, 260 on the squares, edges blurred over 1.2 mm, about 1 with the light
+ * off. Off with SIMPORT_NO_SENSOR.
+ */
+#include <math.h>
+#define SENS_DX 24.8
+#define SENS_DY 0.6
+#define PAGE_X0 (-3.4)
+#define PAGE_Y0 (-3.6)
+static double cover1(double u) { double v = (3.0 + 0.6 - fabs(u)) / 1.2; return v < 0 ? 0 : v > 1 ? 1 : v; }
+static void sensor(void)
+{
+    static const double c[4][2] = {{6.325, 6.325}, {209.575, 6.325}, {209.575, 273.075}, {6.325, 273.075}};
+    int32_t pos[N_AXES];
+    mach_position_um(pos);
+    double px = pos[AX_X] / 1000.0 - SENS_DX - PAGE_X0, py = pos[AX_Y] / 1000.0 - SENS_DY - PAGE_Y0;
+    double cov = 0;
+    for (int i = 0; i < 4; i++) cov += cover1(px - c[i][0]) * cover1(py - c[i][1]);
+    bool paper = px > 0 && px < 215.9 && py > 0 && py < 279.4;
+    double v = g_sim.light ? (paper ? 1200 - 940 * cov : 520) : 1;
+    uint16_t g = (uint16_t)(v + 0.5);
+    g_sim.i2c_regs[0x09] = (uint8_t)(g & 0xFF);
+    g_sim.i2c_regs[0x0A] = (uint8_t)(g >> 8);
 }
 
 static double now_ms(void)
@@ -60,6 +92,8 @@ int main(int argc, char **argv)
     plant_default(&p);
     sim_setup(&p);
     g_h.on_tick = watch;
+    if (getenv("SIMPORT_NO_SENSOR")) s_sensor = false;
+    else { g_sim.i2c_addr = 0x44; g_sim.i2c_regs[0x00] = 0x7D; }
     /* The machine as it would be after bring-up: motors on, settings saved. */
     fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
     setvbuf(stdout, NULL, _IONBF, 0);

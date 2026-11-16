@@ -13,6 +13,8 @@ const APP = process.env.APP ?? fileURLToPath(new URL('../../../', import.meta.ur
 const SIM = path.resolve(process.env.SIM ?? 'build/simport');
 const { CricutLink, X_TRAVEL, clampToReach } = await import(pathToFileURL(path.join(APP, 'src/machine/cricutLink.ts')).href);
 const st = await import(pathToFileURL(path.join(APP, 'src/plot/stickers.ts')).href);
+const sensor = await import(pathToFileURL(path.join(APP, 'src/machine/sensor.ts')).href);
+const rt = await import(pathToFileURL(path.join(APP, 'src/plot/registrationTest.ts')).href);
 
 /** A Web Serial port whose far end is the simulated Cricut. */
 function simPort() {
@@ -110,6 +112,31 @@ const t0 = Date.now();
 await link.run(`Stickers (${cuts.length})`, gcode);
 ok(link.status.state === 'idle', `cut ${cuts.length} outlines (${gcode.split('\n').length} lines) in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 ok(!link.log.some((l) => /alarm/i.test(l.text)), 'no alarms');
+// The carriage's sensor (simport's: the registration test's four squares, the page's corner at
+// blade X -3.4, Y -3.6, the sensor 24.8 across and 0.6 down from the blade): Studio's scan finds
+// each square to a few hundredths, the first from a guess 3 mm off, and the test cuts.
+ok(link.hasSensor, `the firmware has the sensor's commands (vitro-servo ${link.version?.join('.')})`);
+const test = rt.registrationTest({ width: 215.9, height: 279.4 });
+const sensorAt = { x: 24.8, y: 0.6 };
+const blade = (p) => ({ x: p.x - 3.4, y: p.y - 3.6 });
+const got = [];
+let worstMark = 0;
+const t1 = Date.now();
+for (let k = 0; k < 4; k++) {
+  const w = test.marks[k];
+  const b = k === 0 ? { x: blade(w).x + 3, y: blade(w).y - 2 } : { x: got[0].x + w.x - test.marks[0].x, y: got[0].y + w.y - test.marks[0].y };
+  const r = await sensor.scanMark(link.sense.bind(link), { x: b.x + sensorAt.x, y: b.y + sensorAt.y }, k === 0 ? 12 : 3);
+  got.push({ x: r.at.x - sensorAt.x, y: r.at.y - sensorAt.y });
+  worstMark = Math.max(worstMark, Math.hypot(got[k].x - blade(w).x, got[k].y - blade(w).y));
+}
+await link.light(false);
+ok(worstMark < 0.05, `four squares scanned in ${((Date.now() - t1) / 1000).toFixed(0)} s, each within ${worstMark.toFixed(3)} mm of where it is`);
+const tfit = st.fitMarks(test.marks, got);
+const tjob = st.stickerJob(test.cuts, tfit, settings, 'kiss');
+await link.tool(1, 0);
+await link.run('Registration test', tjob);
+ok(link.status.state === 'idle' && !link.log.some((l) => /alarm/i.test(l.text)), `the registration test cut: ${test.cuts.length} ticks, no alarm`);
+
 await link.close();
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);
