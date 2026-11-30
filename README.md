@@ -1,7 +1,7 @@
 # Cricut Maker Servo (vitro-servo)
 
 **Open-source closed-loop servo firmware for the first-generation Cricut
-Maker.** It turns the Maker into a fast, quiet pen plotter and cutter that
+Maker (the Maker 1).** It turns the Maker into a fast, quiet pen plotter and cutter that
 takes GRBL-style G-code over USB, with no account, no cloud and no Design
 Space. It can also do print-then-cut: it reads printed registration marks
 with the carriage's own light sensor.
@@ -18,6 +18,11 @@ On the author's machine it draws at up to 200 mm/s, its test marks repeat to
 within about a tenth of a millimetre, a registration mark redrawn after a page
 of fast travel lands on the first, and printed sticker sheets are cut to
 their marks.
+
+> **Cricut Maker 1 only.** The original Cricut Maker (model CXPL301, main
+> board "Champagne", PIC32MX470F512L), with CutcutGo's bootloader installed.
+> It does not run on the Maker 3, the Explore, the Joy or the Venture, whose
+> electronics are different.
 
 > **Status: 0.1.7, early.** It runs on one machine and has been tuned on that
 > one machine, where it has drawn test pages, speed tests and full plots and
@@ -82,8 +87,9 @@ configuration at build time. Everything that talks to CutcutGo over USB
 
 ## What you need
 
-- A **Cricut Maker, first generation** (main board "Champagne",
-  PIC32MX470F512L). Not the Maker 3, the Explore or the Joy.
+- A **Cricut Maker 1**: the first-generation Maker, model CXPL301 (main
+  board "Champagne", PIC32MX470F512L). Not the Maker 3, the Explore, the Joy
+  or the Venture.
 - **CutcutGo's UF2 bootloader already on it.** Installing that bootloader
   erases Cricut's own firmware for good and takes a PIC programmer (a PICkit,
   or a Raspberry Pi running Pickle). Follow
