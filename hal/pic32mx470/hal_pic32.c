@@ -8,8 +8,8 @@
  * reading of PORTG, and the control loop runs from Timer1.
  *
  * Written against the data sheet and CutcutGo's working code; builds with
- * XC32 v4.45 against the PIC32MX470F512L device pack. UNTESTED on the
- * machine: see README.md, bring-up.
+ * XC32 v4.45 against the PIC32MX470F512L device pack. Running on the
+ * author's machine since 0.1.0: see docs/REFERENCE.md, bring-up results.
  *
  * Interrupt priorities:
  *   7  change notification (encoders): never late, or edges are lost

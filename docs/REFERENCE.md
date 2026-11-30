@@ -575,6 +575,7 @@ What had to change, and why:
 |---|---|---|---|
 | `$110`, `$111` | 6000, 4500 | 12000, 7500 | headroom measured above |
 | `$150`, `$170` | 2.5, 11 | 2.2, 11 | 1.8 and 5 quieted a whine at drawing speed but let X wobble (a few tenths of a mm, 6 to 8 mm apart) where it reverses slowly on large circles at full speed; a comparison page of seven settings picked 2.2 and 11 by eye and ear |
+| `$170` | 11 | 6 | later (15 November): the carriage rang at about 85 Hz, a loud buzz, coming back left at speed; recorded with `$TR`, the ringing was the derivative term, and 6 stopped it with no visible loss on paper |
 | `$201`-`$203` | 10, 8, 8 | 6, 4, 4 | below where Y and the holders first move (open-loop pulses) |
 | `$230`-`$233` | 1 | 3, 8, 3, 3 | at 1 count X and Y hunted at rest (a buzz) |
 | `$302` | 4 | 18 | must cover twice the widest deadband, or a motor resting inside its deadband never counts as settled (0.1.1 makes this automatic) |
@@ -644,6 +645,18 @@ solid squares, not thin crosses, are what it can find. And USB output no
 longer loses 64 bytes when the stack refuses a write (they were taken from
 the output before the write was tried): a recording's data lost about one
 line in a hundred that way.
+
+Print then cut, on the author's machine (15 and 16 November, driven by Vitro
+Studio and the serial bridge): 6 mm solid squares at the corners of the sheet,
+each found by sweeping it both ways in X and Y with the light on and averaging
+(which cancels the sensor's lag, about 12 ms). A whole square reads 5.2 to 5.6
+mm wide through the sensor's spot. Laser printer margins cut marks near the
+paper's edge on their outer side, so a cut-off mark is found from its inner
+sides. The sensor sits about 23 mm right of the blade, measured by cutting
+rings 1.5 mm around 35 printed discs and reading each ring against its disc;
+the rings then came out even. The sensor is read in green only (one channel
+keeps the samples 7 ms apart), where orange reads nearly as dark as black: a
+coloured sheet needs white round its marks.
 
 Flashing 0.1.1 over 0.1.0 kept every setting: the bootloader leaves the
 settings pages alone. `$141=0.2` (Y backlash) was set afterwards, at rest
@@ -769,6 +782,13 @@ marked **(differs)**.
   switch?).
 - **Mat slip** under the rollers: the encoders can't see it. The head's
   sensor might, in a later phase (mat edge detection).
+- **Y buzzing at rest.** On one session the rollers, holding still, buzzed
+  about a tenth of a millimetre at about 26 Hz, and once failed to count as
+  settled at one spot (a move then never finished until Ctrl-X). A wider Y
+  deadband (`$231`) may be the cure.
+- **Reading the sensor in all three colours**, and taking the brightest for
+  each sample, so black marks stand out on any coloured sheet; at the cost of
+  a reading every 20 ms or so instead of 7.
 - **The RN4678's UART** (which UART, which pins, and its configuration).
 
 ## Later phases
